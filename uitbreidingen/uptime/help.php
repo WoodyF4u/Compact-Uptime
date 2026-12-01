@@ -276,6 +276,9 @@ th {
     <p>Het <strong>uptime-percentage</strong> is het deel van de metingen waarbij de site bereikbaar was. Geblokkeerd en onbekend
     tellen niet mee: daarvan weet de monitor niet of de site voor bezoekers werkte. Het percentage wordt naar beneden afgerond, dus
     er staat nooit 100% als er een storing was. Groen is 99,9% of meer, geel 99% of meer, rood minder dan 99%.</p>
+    <p>Een percentage verschijnt pas als de site de <strong>hele periode</strong> gemeten is: "24 uur" na een dag, "7 dagen" na
+    een week, "30 dagen" na een maand en "1 jaar" na een jaar. Tot die tijd staat er een streepje; ga erop staan om te zien sinds
+    wanneer er gemeten wordt. Zo lijkt een site die net gemeten wordt niet al maanden 100% bereikbaar.</p>
     <h3>Een probleem bij de monitor zelf</h3>
     <p>Mislukt bij meer dan de helft van de sites tegelijk de meting, dan kijkt de monitor eerst of hij zelf het internet op kan.
     Lukt dat niet, dan ligt het probleem bij de server van de monitor en niet bij de sites. Die metingen tellen dan als
@@ -325,7 +328,9 @@ th {
     dagelijkse controle, een extra regel:</p>
     <ul>
         <li><strong>● 99,98% · 30 d</strong> - het bolletje is de uitkomst van de laatste uptime-meting (groen, geel of rood), het
-        percentage de uptime over de laatste 30 dagen. Ga er met de muis op staan voor de details, of klik voor de pagina van die site.</li>
+        percentage de uptime over de laatste 30 dagen. Ga er met de muis op staan voor de details, of klik voor de pagina van die site.
+        Wordt de site nog geen 30 dagen gemeten, dan staat er de uptime over 7 dagen (<em>7 d</em>) of 24 uur (<em>24 u</em>), en in
+        het eerste etmaal <em>net begonnen</em>.</li>
         <li><strong>⚪ geen recente meting</strong> - er is al meer dan een kwartier niet gemeten. Meestal draait de cronjob dan niet
         (meer). Zo zie je nooit een groen bolletje dat eigenlijk verouderd is.</li>
         <li><strong>⏱️ nog geen meting</strong> - de site is nog niet gecontroleerd.</li>
@@ -357,7 +362,7 @@ th {
 <details class="hoofdstuk" id="uptime-instellingen">
     <summary><h2>Instellingen</h2></summary>
     <div class="hoofdstuk-inhoud">
-    <p>Via <strong>⚙️ Instellingen</strong> op de pagina Uptime:</p>
+    <p>Via <strong>⚙️ Instellingen</strong> rechts op de pagina Uptime (naast <strong>❓ Help</strong>, dat naar deze uitleg gaat):</p>
     <ul>
         <li><strong>Hoe stelt de monitor zich voor?</strong> - zie <a href="#uptime-useragent">Hoe de monitor zich voorstelt</a>.</li>
         <li><strong>Traag</strong> - na hoeveel seconden een antwoord als traag telt (1 tot 30, standaard 5). Traag telt niet als storing.</li>
@@ -442,7 +447,7 @@ th {
     <summary><h2>Deze uitbreiding bijwerken</h2></summary>
     <div class="hoofdstuk-inhoud">
     <p>Rechtsboven op de pagina Uptime staat de versie van de uitbreiding. De monitor kijkt hooguit eens per 6 uur of er een
-    nieuwere versie is. Is die er, dan wordt de versie een knop <strong>⬆️ Nieuwe versie … beschikbaar</strong>. Na een klik zie je
+    nieuwere versie is. Klik op de versie om dat meteen na te gaan. Is die er, dan wordt de versie een knop <strong>⬆️ Nieuwe versie … beschikbaar</strong>. Na een klik zie je
     wat er nieuw is, en na akkoord werkt de monitor de uitbreiding meteen bij:</p>
     <ul>
         <li>de nieuwe versie wordt gedownload en gecontroleerd op de controlesom die bij de release hoort;</li>

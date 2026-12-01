@@ -1,11 +1,12 @@
 {
-    "versie": "1.0.1",
+    "versie": "1.0.2",
     "datum": "2026-12-01",
-    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uitbreiding-v1.0.1/uitbreiding-uptime.zip",
-    "sha256": "6842f5acdce7ccca17a618083b81aacb756cbeb4ad58e1e0f86ea46664b95087",
+    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.2/uitbreiding-uptime.zip",
+    "sha256": "42e0c7a57bf96404790c0c726cfe6db2843f77ba59b6be33bd2c7c14ae95136b",
     "wijzigingen": [
-        "De controle loopt alleen nog via de cronjob; de knop Nu controleren is weg",
-        "De cronjob-opdrachten staan onder Instellingen, met de eigen code ingevuld en een kopieerknop",
-        "Kolomkoppen in dezelfde kleur als op de monitorpagina"
+        "Instellingen en Help rechts boven het overzicht",
+        "Klik op de versie om meteen te kijken of er een nieuwere is",
+        "Percentages pas als de hele periode gemeten is",
+        "Meer ruimte voor de kolom Controle"
     ]
 }

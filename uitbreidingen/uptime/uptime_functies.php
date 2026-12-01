@@ -35,7 +35,7 @@ require_once dirname(__DIR__, 2) . '/instellingen_functies.php';
 require_once __DIR__ . '/uitbreiding_versie.php';
 
 // Schema van de eigen tabellen. Ophogen bij elke wijziging in zorgUptimeTabellen().
-const UPTIME_SCHEMA_VERSIE = 1;
+const UPTIME_SCHEMA_VERSIE = 2;
 
 // De uitkomst van één meting.
 const UPTIME_OK          = 1;
@@ -149,9 +149,37 @@ function zorgUptimeTabellen(PDO $pdo): void
             `fout_teller` tinyint(3) unsigned NOT NULL DEFAULT 0,
             `storing_sinds` datetime DEFAULT NULL,
             `open_storing_id` int(11) DEFAULT NULL,
+            `eerste_meting` datetime DEFAULT NULL,
             PRIMARY KEY (`site_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
     ");
+
+    // Schema 2: per site het moment van de eerste meting, zodat een
+    // percentage pas verschijnt als de hele periode gemeten is. Bij een
+    // bestaande installatie afgeleid uit de metingen en dagtotalen.
+    $kolommen = $pdo->query("SHOW COLUMNS FROM `uptime_sites`")->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array('eerste_meting', $kolommen, true)) {
+        $pdo->exec("ALTER TABLE `uptime_sites` ADD COLUMN `eerste_meting` datetime DEFAULT NULL");
+    }
+    $leesMeting = $pdo->prepare("SELECT MIN(tijdstip) FROM uptime_metingen WHERE site_id = ?");
+    $leesDag    = $pdo->prepare("SELECT MIN(datum) FROM uptime_dagtotalen WHERE site_id = ?");
+    $schrijf    = $pdo->prepare("UPDATE uptime_sites SET eerste_meting = ? WHERE site_id = ?");
+    foreach ($pdo->query("SELECT site_id FROM uptime_sites WHERE eerste_meting IS NULL")->fetchAll(PDO::FETCH_COLUMN) as $siteId) {
+        $leesMeting->execute([(int) $siteId]);
+        $leesDag->execute([(int) $siteId]);
+        // De oudste losse meting is precies. Alleen als de dagtotalen verder
+        // teruggaan (de losse metingen zijn dan al opgeruimd), geldt het
+        // begin van de oudste dag.
+        $meting = $leesMeting->fetchColumn() ?: null;
+        $dag    = $leesDag->fetchColumn() ?: null;
+        $eerste = $meting;
+        if ($dag !== null && ($meting === null || $dag < substr($meting, 0, 10))) {
+            $eerste = $dag . ' 00:00:00';
+        }
+        if ($eerste !== null) {
+            $schrijf->execute([$eerste, (int) $siteId]);
+        }
+    }
 
     slaInstellingOp($pdo, 'uptime_schema_versie', (string) UPTIME_SCHEMA_VERSIE);
 }
@@ -232,7 +260,7 @@ function uptimeHaalSites(PDO $pdo, ?string $categorie = null, bool $ookUit = fal
     $sql = "SELECT s.id, s.domein, s.url_subpad, s.categorie,
                    COALESCE(u.actief, 1) AS uptime_actief, COALESCE(u.trefwoord, '') AS trefwoord,
                    u.status, u.status_sinds, u.laatste_meting, u.laatste_http, u.laatste_ms, u.laatste_fouttype,
-                   u.fout_teller, u.storing_sinds, u.open_storing_id
+                   u.fout_teller, u.storing_sinds, u.open_storing_id, u.eerste_meting
             FROM sites s
             LEFT JOIN uptime_sites u ON u.site_id = s.id";
     $voorwaarden = [];
@@ -539,6 +567,9 @@ function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie): array
             'laatste_ms'       => $u['ms'],
             'laatste_fouttype' => $u['fouttype'],
         ];
+        if (empty($site['eerste_meting'])) {
+            $velden['eerste_meting'] = $tijdTekst;
+        }
         $velden['status'] = $u['status'];
         if ($vorigeStatus !== $u['status']) {
             $velden['status_sinds'] = $tijdTekst;
@@ -794,6 +825,30 @@ function uptimePercentageKlasse(?float $pct): string
     }
 
     return $pct >= 99 ? 'geel' : 'rood';
+}
+
+/**
+ * Is een site al de hele periode gemeten? Een percentage over 7 dagen zegt
+ * pas iets als er ook 7 dagen gemeten is; tot dan staat er een streepje.
+ * Een kwartier speling, zodat bijvoorbeeld "24 uur" niet net een paar
+ * minuten te laat verschijnt doordat de eerste meting op de cronjob wachtte.
+ */
+function uptimePeriodeGemeten(?string $eersteMeting, int $dagen): bool
+{
+    if ($eersteMeting === null || $eersteMeting === '') {
+        return false;
+    }
+
+    return strtotime($eersteMeting) <= time() - $dagen * 86400 + 900;
+}
+
+/** "Nog geen 7 dagen gemeten (sinds 01-12-2026)", voor een tooltip bij het streepje. */
+function uptimePeriodeNogNietTekst(?string $eersteMeting, int $dagen): string
+{
+    $periode = $dagen === 1 ? '24 uur' : ($dagen === 365 ? 'jaar' : $dagen . ' dagen');
+
+    return 'Nog geen ' . $periode . ' gemeten'
+        . ($eersteMeting ? ' (gemeten sinds ' . date('d-m-Y H:i', strtotime($eersteMeting)) . ')' : '') . '.';
 }
 
 /**

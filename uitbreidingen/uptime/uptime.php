@@ -76,8 +76,16 @@ function msTekst($ms): string
     return $ms === null ? '–' : number_format((int) $ms, 0, ',', '.') . ' ms';
 }
 
-function pctCel(?float $pct): string
+/**
+ * Een percentage, of een streepje zolang de site nog niet de hele periode
+ * gemeten is (bijvoorbeeld "7 dagen" pas na 7 dagen).
+ */
+function pctCel(?float $pct, ?string $eersteMeting, int $dagen): string
 {
+    if (!uptimePeriodeGemeten($eersteMeting, $dagen)) {
+        return '<span class="klein" title="' . h(uptimePeriodeNogNietTekst($eersteMeting, $dagen)) . '">–</span>';
+    }
+
     return '<span class="' . uptimePercentageKlasse($pct) . '">' . h(uptimeToonPercentage($pct)) . '</span>';
 }
 
@@ -376,6 +384,21 @@ h2 {
     white-space: nowrap;
 }
 
+button.zelf-versie {
+    background: transparent;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+button.zelf-versie:hover:not(:disabled) {
+    border-color: var(--thema-link);
+    color: var(--thema-link);
+}
+
+button.zelf-versie:disabled {
+    cursor: wait;
+}
+
 .knop.zelf-nieuw:not(:disabled) {
     background: #1f6fa8;
     color: white;
@@ -479,6 +502,13 @@ h2 {
     margin-bottom: 10px;
 }
 
+/* Instellingen en Help: rechts in de werkbalk. */
+.werkbalk-rechts {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+}
+
 .paneel {
     margin-bottom: 15px;
     padding: 12px 15px;
@@ -529,6 +559,12 @@ tr.gedimd td {
 
 td.getal, th.getal {
     text-align: right;
+    white-space: nowrap;
+}
+
+/* Duidelijk los van de getallen ervoor (het aantal storingen). */
+td.controle, th.controle {
+    padding-left: 28px;
     white-space: nowrap;
 }
 
@@ -751,10 +787,10 @@ input[type="text"] {
 <header>
     <div>
         <h1>⏱️ Uptime<?php echo $detail !== null ? ': ' . h($detail['domein']) : ''; ?></h1>
-        <div class="klein">Of de sites bereikbaar zijn, elke 5 minuten gecontroleerd zoals een bezoeker ze opvraagt.<?php echo hulpIcoon('uptime', 'Hoe de uptime-controle werkt: wat er gemeten wordt, wanneer iets een storing is, en wat je op deze pagina ziet.'); ?></div>
+        <div class="klein">Controle of de websites nog online en bereikbaar zijn.<?php echo hulpIcoon('uptime', 'Hoe de uptime-controle werkt: wat er gemeten wordt, wanneer iets een storing is, en wat je op deze pagina ziet.'); ?></div>
     </div>
     <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
-        <span id="zelf-versie" class="zelf-versie" title="Versie van de uitbreiding Uptime">Versie <?php echo h(UPTIME_UITBREIDING_VERSIE); ?></span>
+        <button type="button" id="zelf-versie" class="zelf-versie" onclick="zelfControleNu(this)" title="Versie van de uitbreiding Uptime. Klik om na te gaan of er een nieuwere versie is.">Versie <?php echo h(UPTIME_UITBREIDING_VERSIE); ?></button>
         <button type="button" class="knop" onclick="history.back()" style="padding: 8px 12px;" title="Eén stap terug">←</button>
         <?php if ($detail !== null): ?>
         <a class="knop" href="<?php echo uptimePaginaUrl(['site_id' => null]); ?>">Naar het overzicht</a>
@@ -788,8 +824,11 @@ input[type="text"] {
 <?php endif; ?>
 
 <div class="werkbalk">
-    <button type="button" class="knop" onclick="toonInstellingen()"><span class="icoon-glyph">⚙️</span> Instellingen</button>
     <span id="voortgang-tekst" class="klein"><?php echo $laatsteRun !== '' ? 'Laatste controle: ' . h(datumTijd($laatsteRun)) . ($samenvatting !== '' ? ' - ' . h($samenvatting) : '') : ''; ?></span>
+    <div class="werkbalk-rechts">
+        <button type="button" class="knop" onclick="toonInstellingen()"><span class="icoon-glyph">⚙️</span> Instellingen</button>
+        <a class="knop" href="help.php" title="De volledige uitleg bij de uitbreiding Uptime"><span class="icoon-glyph">❓</span> Help</a>
+    </div>
 </div>
 
 <div class="paneel" id="instellingen" style="display: none;">
@@ -889,7 +928,7 @@ input[type="text"] {
     <th class="getal">30 dagen</th>
     <th class="getal">1 jaar</th>
     <th class="getal">Storingen<br><span style="font-weight: normal;">30 dagen</span></th>
-    <th>Controle<?php echo hulpIcoon('uptime-per-site', 'Per site de controle aan- of uitzetten, bijvoorbeeld tijdens groot onderhoud. Met de controle uit wordt een lopende storing afgesloten.'); ?></th>
+    <th class="controle">Controle<?php echo hulpIcoon('uptime-per-site', 'Per site de controle aan- of uitzetten, bijvoorbeeld tijdens groot onderhoud. Met de controle uit wordt een lopende storing afgesloten.'); ?></th>
 </tr>
 <?php foreach ($sites as $id => $s): ?>
 <?php $aan = (int) $s['uptime_actief'] === 1; ?>
@@ -897,12 +936,12 @@ input[type="text"] {
     <td data-label="Website"><a href="<?php echo uptimePaginaUrl(['site_id' => $id, 'tab' => null]); ?>"><?php echo h($s['domein']); ?></a><?php echo $s['trefwoord'] !== '' ? ' <span class="klein" title="Er wordt gecontroleerd of dit trefwoord op de pagina staat">🔎</span>' : ''; ?></td>
     <td data-label="Nu"><?php echo nuCel($s, $verouderd); ?></td>
     <td data-label="Responstijd" class="getal"><?php echo $aan && uptimeIsGoed((int) $s['status']) ? h(msTekst($s['laatste_ms'])) : '–'; ?></td>
-    <td data-label="24 uur" class="getal"><?php echo pctCel($tot24[$id] ?? null); ?></td>
-    <td data-label="7 dagen" class="getal"><?php echo pctCel($tot7[$id]['pct'] ?? null); ?></td>
-    <td data-label="30 dagen" class="getal"><?php echo pctCel($tot30[$id]['pct'] ?? null); ?></td>
-    <td data-label="1 jaar" class="getal"><?php echo pctCel($tot365[$id]['pct'] ?? null); ?></td>
+    <td data-label="24 uur" class="getal"><?php echo pctCel($tot24[$id] ?? null, $s['eerste_meting'], 1); ?></td>
+    <td data-label="7 dagen" class="getal"><?php echo pctCel($tot7[$id]['pct'] ?? null, $s['eerste_meting'], 7); ?></td>
+    <td data-label="30 dagen" class="getal"><?php echo pctCel($tot30[$id]['pct'] ?? null, $s['eerste_meting'], 30); ?></td>
+    <td data-label="1 jaar" class="getal"><?php echo pctCel($tot365[$id]['pct'] ?? null, $s['eerste_meting'], 365); ?></td>
     <td data-label="Storingen (30 d)" class="getal"><?php $n = (int) ($tot30[$id]['storingen'] ?? 0); echo $n > 0 ? '<span class="rood">' . $n . '</span>' : '<span class="klein">0</span>'; ?></td>
-    <td data-label="Controle"><label style="font-weight: normal; display: inline;"><input type="checkbox" <?php echo $aan ? 'checked' : ''; ?> onchange="zetControle(this, <?php echo $id; ?>)"> aan</label></td>
+    <td data-label="Controle" class="controle"><label style="font-weight: normal; display: inline;"><input type="checkbox" <?php echo $aan ? 'checked' : ''; ?> onchange="zetControle(this, <?php echo $id; ?>)"> aan</label></td>
 </tr>
 <?php endforeach; ?>
 </table>
@@ -943,10 +982,10 @@ $gem  = $tot30[$id]['gem_ms'] ?? null;
 ?>
 <div class="kaartjes">
     <div class="kaartje"><div class="label">Nu</div><div class="waarde" style="font-size: 16px;"><?php echo nuCel($detail, $verouderd); ?></div></div>
-    <div class="kaartje"><div class="label">24 uur</div><div class="waarde"><?php echo pctCel($pct24); ?></div></div>
-    <div class="kaartje"><div class="label">7 dagen</div><div class="waarde"><?php echo pctCel($tot7[$id]['pct'] ?? null); ?></div></div>
-    <div class="kaartje"><div class="label">30 dagen</div><div class="waarde"><?php echo pctCel($tot30[$id]['pct'] ?? null); ?></div></div>
-    <div class="kaartje"><div class="label">1 jaar</div><div class="waarde"><?php echo pctCel($tot365[$id]['pct'] ?? null); ?></div></div>
+    <div class="kaartje"><div class="label">24 uur</div><div class="waarde"><?php echo pctCel($pct24, $detail['eerste_meting'], 1); ?></div></div>
+    <div class="kaartje"><div class="label">7 dagen</div><div class="waarde"><?php echo pctCel($tot7[$id]['pct'] ?? null, $detail['eerste_meting'], 7); ?></div></div>
+    <div class="kaartje"><div class="label">30 dagen</div><div class="waarde"><?php echo pctCel($tot30[$id]['pct'] ?? null, $detail['eerste_meting'], 30); ?></div></div>
+    <div class="kaartje"><div class="label">1 jaar</div><div class="waarde"><?php echo pctCel($tot365[$id]['pct'] ?? null, $detail['eerste_meting'], 365); ?></div></div>
     <div class="kaartje"><div class="label">Gem. responstijd (30 d)</div><div class="waarde"><?php echo h(msTekst($gem)); ?></div></div>
 </div>
 
@@ -1213,11 +1252,13 @@ function meld(tekst) {
 // dat een knop; die werkt de uitbreiding meteen bij.
 var ZELF = null;
 
+// Bij het openen gebruikt de pagina de laatst bekende uitkomst (hooguit 6
+// uur oud); een klik op de versie kijkt meteen opnieuw op GitHub.
 function zelfControle(opnieuw) {
-    stuur('zelf_controle', { opnieuw: opnieuw ? 1 : 0 }).then(function (r) {
+    return stuur('zelf_controle', { opnieuw: opnieuw ? 1 : 0 }).then(function (r) {
         var plek = document.getElementById('zelf-versie');
         if (!plek || !r.succes) {
-            return;
+            return r;
         }
         ZELF = r;
         if (r.nieuwer) {
@@ -1232,9 +1273,30 @@ function zelfControle(opnieuw) {
         } else {
             plek.title = 'Versie van de uitbreiding Uptime. ' + (r.ok
                 ? 'Dit is de nieuwste versie.'
-                : 'Kon niet nagaan of er een nieuwere versie is: ' + r.fout);
+                : 'Kon niet nagaan of er een nieuwere versie is: ' + r.fout)
+                + ' Klik om opnieuw te kijken.';
         }
+        return r;
     });
+}
+
+// Klik op de versie: nu meteen op GitHub kijken of er een nieuwere is.
+async function zelfControleNu(knop) {
+    var tekst = knop.textContent;
+    knop.disabled = true;
+    knop.textContent = '⏳ Controleren…';
+    var r = await zelfControle(true);
+    if (!document.body.contains(knop)) {
+        return; // vervangen door de knop "Nieuwe versie … beschikbaar"
+    }
+    knop.disabled = false;
+    if (!r || !r.succes || !r.ok) {
+        knop.textContent = tekst;
+        await meld('Kon niet nagaan of er een nieuwere versie is: ' + ((r && (r.fout || r.foutmelding)) || 'onbekende fout'));
+        return;
+    }
+    knop.textContent = '✅ Nieuwste versie';
+    setTimeout(function () { knop.textContent = tekst; }, 2500);
 }
 
 async function zelfBijwerken(knop) {

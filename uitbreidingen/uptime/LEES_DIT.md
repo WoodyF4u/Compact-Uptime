@@ -68,7 +68,7 @@ of er een nieuwere versie is, en kan zich dan met één klik bijwerken. Bij een 
 
 1. Versie ophogen in `uitbreiding_versie.php`, en dat bestand ook echt in de repository zetten (controleer na het uploaden dat de versie in de repository klopt).
 2. Vanuit de hoofdmap van de repository inpakken: `zip -r uitbreiding-uptime.zip uitbreidingen` (de zip mag alleen de map `uitbreidingen/uptime` bevatten).
-3. Een release `uitbreiding-vX.Y.Z` maken met `uitbreiding-uptime.zip` erbij.
+3. Een release maken met als naam en tag `uptime-vX.Y.Z` (dus met het nieuwe versienummer, bijv. `uptime-v1.0.2`), met `uitbreiding-uptime.zip` erbij.
 4. In `uitbreiding.json` de versie, de datum, de downloadlink, de `sha256` van de zip en de wijzigingen (een paar korte regels) bijwerken. Pas daarna zien de monitors de nieuwe versie (na hooguit 6 uur, of meteen na een klik op de versie).
 
 De sha256 bereken je bijvoorbeeld met `sha256sum uitbreiding-uptime.zip` (Linux/macOS) of `Get-FileHash uitbreiding-uptime.zip` (PowerShell).
