@@ -4,7 +4,6 @@
 // Acties van de uptime-pagina (uptime.php), elk als los verzoek met een
 // JSON-antwoord.
 //
-//   controleren      categorie                 - nu een controle doen (alleen die categorie)
 //   instellingen     useragent, traag_sec, bewaar_dagen, drempel, mail, mail_herstel, mail_anderen
 //   site             site_id, actief, trefwoord - controle per site aan/uit en het trefwoord
 //   useragent_test   -                         - alle sites met beide user-agents opvragen en vergelijken
@@ -43,7 +42,7 @@ if (!csrfTokenGeldig()) {
 // monitor niet hoeven te wachten zolang een controle loopt.
 session_write_close();
 
-// Een controle of de user-agenttest kan bij trage sites een paar minuten duren.
+// De user-agenttest kan bij trage sites een paar minuten duren.
 @set_time_limit(300);
 @ini_set('memory_limit', '256M');
 
@@ -60,11 +59,6 @@ function antwoord(array $gegevens): void
 
 try {
     switch ($actie) {
-        case 'controleren':
-            $categorie = ($_POST['categorie'] ?? '') === 'anderen' ? 'anderen' : (($_POST['categorie'] ?? '') === 'eigen' ? 'eigen' : null);
-            $r = uptimeVoerControleUit($pdo, $categorie);
-            antwoord(['succes' => $r['ok'], 'bericht' => $r['bericht'], 'foutmelding' => $r['ok'] ? '' : $r['bericht']]);
-
         case 'instellingen':
             $getal = function (string $veld, int $min, int $max, int $standaard): string {
                 $w = (int) ($_POST[$veld] ?? $standaard);

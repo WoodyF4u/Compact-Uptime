@@ -254,8 +254,8 @@ th {
         en alle storingen van die site.</li>
         <li><strong>🔴 Storingen</strong> - alle storingen, de nieuwste bovenaan, met begin, einde, duur en oorzaak.</li>
     </ul>
-    <p>Met <strong>Nu controleren</strong> doe je meteen een controle van de sites in de gekozen categorie, zonder op de
-    cronjob te wachten.</p>
+    <p>De controle loopt vanzelf via een cronjob (zie <a href="#uptime-cron">De cronjob</a>); je hoeft er op deze pagina niets
+    voor te doen. Bovenaan staat wanneer de laatste controle was en wat die opleverde.</p>
     </div>
 </details>
 
@@ -400,7 +400,8 @@ th {
     <div class="stap"><code>php /pad/naar/monitor/uitbreidingen/uptime/cron_uptime.php --cron_code=JOUWCODE</code></div>
     <p>of, als dat bij je hostingpartij niet kan, via een URL:</p>
     <div class="stap"><code>https://adres-van-de-monitor/uitbreidingen/uptime/cron_uptime.php?cron_code=JOUWCODE</code></div>
-    <p>Met als schema <code>*/5 * * * *</code> (elke 5 minuten). Het juiste pad staat onder Instellingen op de pagina Uptime.</p>
+    <p>Met als schema <code>*/5 * * * *</code> (elke 5 minuten). Op de pagina Uptime staan onder <strong>⚙️ Instellingen</strong> de
+    opdrachten met het juiste pad, het adres van de monitor en de huidige cron-code al ingevuld, met een knop om ze te kopiëren.</p>
     <ul>
         <li>Een controle duurt meestal een paar seconden. Antwoordt een site niet goed, dan komt daar de herhaling na 20 seconden bij.</li>
         <li>Er lopen nooit twee controles tegelijk. Loopt er nog een, dan doet de volgende niets.</li>

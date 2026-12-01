@@ -12,6 +12,7 @@ header('Pragma: no-cache');
 require_once MONITOR_MAP . '/config.php';
 require_once MONITOR_MAP . '/csrf_functies.php';
 require_once MONITOR_MAP . '/instellingen_functies.php';
+require_once MONITOR_MAP . '/versleuteling_functies.php';
 require_once __DIR__ . '/uptime_functies.php';
 require_once __DIR__ . '/zelf_bijwerken_functies.php';
 
@@ -32,6 +33,19 @@ $categorie     = ($_GET['categorie'] ?? 'eigen') === 'anderen' ? 'anderen' : 'ei
 $tab           = ($_GET['tab'] ?? '') === 'storingen' ? 'storingen' : 'overzicht';
 $detailId      = (int) ($_GET['site_id'] ?? 0);
 $inst          = uptimeInstellingen($pdo);
+
+// De cronjob-opdrachten, met de huidige cron-code en het adres van de
+// monitor ingevuld (zoals op de helppagina van de monitor). Alleen
+// zichtbaar voor wie is ingelogd; de configuratiepagina toont de code ook.
+$cronCode   = ontsleutelWaarde(haalInstelling($pdo, 'cron_geheime_code', ''));
+$monitorUrl = rtrim((string) haalInstelling($pdo, 'monitor_basis_url', ''), '/');
+$cronCodeWeergave   = $cronCode !== '' ? $cronCode : '<cron-beveiligingscode>';
+$monitorUrlWeergave = $monitorUrl !== '' ? $monitorUrl : '<url>';
+$cronOpdrachten = [
+    'PHP-CLI (aanbevolen)' => 'php -q ' . (realpath(__DIR__) ?: __DIR__) . '/cron_uptime.php --cron_code=' . $cronCodeWeergave,
+    'URL-aanroep (wget)'   => 'wget -q -O /dev/null "' . $monitorUrlWeergave . '/uitbreidingen/uptime/cron_uptime.php?cron_code=' . $cronCodeWeergave . '"',
+    'URL-aanroep (curl)'   => 'curl -s -o /dev/null "' . $monitorUrlWeergave . '/uitbreidingen/uptime/cron_uptime.php?cron_code=' . $cronCodeWeergave . '"',
+];
 
 $laatsteRun     = (string) haalInstelling($pdo, 'uptime_laatste_run', '');
 $samenvatting   = (string) haalInstelling($pdo, 'uptime_laatste_samenvatting', '');
@@ -492,9 +506,11 @@ table {
     margin-bottom: 10px;
 }
 
+/* Kolomkoppen zoals op de monitorpagina en bij Updates: altijd donkergrijs
+   met witte tekst, in het lichte en het donkere thema. */
 th {
-    background: var(--thema-kop-bg);
-    color: var(--thema-kop-tekst);
+    background: #333;
+    color: white;
     padding: 6px 4px;
     text-align: left;
     vertical-align: top;
@@ -673,6 +689,10 @@ input[type="text"] {
     margin-bottom: 15px;
 }
 
+.cron-tabel td code {
+    word-break: break-all;
+}
+
 #ua-uitkomst table {
     margin-top: 10px;
 }
@@ -745,7 +765,7 @@ input[type="text"] {
 
 <?php if ($verouderd): ?>
 <div class="uitleg waarschuwing">⚠️ <?php if ($laatsteRun === ''): ?>De uptime-controle heeft nog niet gedraaid.<?php else: ?>De laatste volledige uptime-controle was op <strong><?php echo h(datumTijd($laatsteRun)); ?></strong>; dat is te lang geleden.<?php endif; ?>
-    Stel een cronjob in die elke 5 minuten draait (zie <a href="#" onclick="toonInstellingen(); return false;">Instellingen</a>), anders worden storingen niet opgemerkt.<?php echo hulpIcoon('uptime-cron', 'De cronjob voert elke 5 minuten de controle uit. Zonder cronjob wordt er alleen gemeten als je op Nu controleren klikt.'); ?></div>
+    Stel een cronjob in die elke 5 minuten draait (zie <a href="#" onclick="toonInstellingen(); return false;">Instellingen</a>), anders worden storingen niet opgemerkt.<?php echo hulpIcoon('uptime-cron', 'De cronjob voert elke 5 minuten de controle uit. Zonder cronjob wordt er niet gemeten.'); ?></div>
 <?php endif; ?>
 
 <?php if ($detail === null && $aantalGeblokkeerd > 0): ?>
@@ -768,7 +788,6 @@ input[type="text"] {
 <?php endif; ?>
 
 <div class="werkbalk">
-    <button type="button" class="knop knop-geel" id="knop-controleren" onclick="controleren()" <?php echo $aantalActief === 0 ? 'disabled' : ''; ?> title="Controleert nu alle sites in deze categorie waar de controle aan staat"><span class="icoon-glyph">▶</span> Nu controleren (<?php echo $aantalActief; ?>)</button>
     <button type="button" class="knop" onclick="toonInstellingen()"><span class="icoon-glyph">⚙️</span> Instellingen</button>
     <span id="voortgang-tekst" class="klein"><?php echo $laatsteRun !== '' ? 'Laatste controle: ' . h(datumTijd($laatsteRun)) . ($samenvatting !== '' ? ' - ' . h($samenvatting) : '') : ''; ?></span>
 </div>
@@ -827,11 +846,25 @@ input[type="text"] {
     <div class="regel">
         <button type="button" class="knop opslaan" onclick="slaInstellingenOp()">Opslaan</button>
     </div>
-    <div class="klein"><?php echo hulpIcoon('uptime-cron', 'De cronjob voert elke 5 minuten de controle uit, met dezelfde geheime cron-code als de gewone cronjob van de monitor.'); ?>
-        <strong>Cronjob:</strong> laat elke 5 minuten (<code>*/5 * * * *</code>) dit draaien, met dezelfde geheime cron-code als de gewone cronjob (Configuratie). Bij voorkeur via PHP op de commandoregel:<br>
-        <code>php <?php echo h(realpath(__DIR__) ?: __DIR__); ?>/cron_uptime.php --cron_code=...</code><br>
-        of via een URL: <code>…/uitbreidingen/uptime/cron_uptime.php?cron_code=...</code>
+    <hr style="border: none; border-top: 1px solid var(--thema-rand); margin: 12px 0;">
+    <div class="regel">
+        <label><strong>Cronjob</strong></label>
+        <?php echo hulpIcoon('uptime-cron', 'De cronjob voert elke 5 minuten de controle uit, met dezelfde geheime cron-code als de gewone cronjob van de monitor.'); ?>
     </div>
+    <p class="klein" style="margin: 0 0 8px 0;">Laat een cronjob <strong>elke 5 minuten</strong> een van deze opdrachten uitvoeren. Ze bevatten de huidige cron-beveiligingscode al (Configuratie); kies er één. Als schema: minuut <code>*/5</code>, uur, dag, maand en weekdag <code>*</code>.</p>
+    <table class="cron-tabel">
+        <tr><th>Soort</th><th>Opdracht</th><th style="width: 40px;"></th></tr>
+        <?php foreach ($cronOpdrachten as $soort => $opdracht): ?>
+        <tr>
+            <td><?php echo h($soort); ?></td>
+            <td><code><?php echo h($opdracht); ?></code></td>
+            <td><button type="button" class="knop knop-klein" data-opdracht="<?php echo h($opdracht); ?>" onclick="kopieerOpdracht(this)" title="Kopiëren">📋</button></td>
+        </tr>
+        <?php endforeach; ?>
+    </table>
+    <?php if ($cronCode === '' || $monitorUrl === ''): ?>
+    <p class="geel" style="margin: 6px 0 0 0;">⚠️ <?php echo $cronCode === '' ? 'Er is nog geen cron-beveiligingscode ingesteld' : 'Het pad naar de monitorsite is nog niet ingesteld'; ?> bij Configuratie. Vul die eerst in; daarna staan de opdrachten hier compleet.</p>
+    <?php endif; ?>
 </div>
 
 <?php if ($detail === null): ?>
@@ -1036,22 +1069,26 @@ function toonInstellingen() {
 }
 
 // ------------------------------------------------------------------
-// Controleren en instellingen
+// Instellingen
 // ------------------------------------------------------------------
 
-async function controleren() {
-    var knop = document.getElementById('knop-controleren');
-    var tekst = document.getElementById('voortgang-tekst');
-    knop.disabled = true;
-    tekst.textContent = '⏳ Bezig met controleren; als een site niet goed antwoordt, duurt het 20 seconden langer…';
-    var r = await stuur('controleren', { categorie: CATEGORIE });
-    if (!r.succes) {
-        knop.disabled = false;
-        tekst.textContent = '';
-        await meld(r.foutmelding || 'Controleren mislukt.');
+// Kopieert een cronjob-opdracht; lukt dat niet, dan verschijnt hij om zelf te selecteren.
+function kopieerOpdracht(knop) {
+    var tekst = knop.dataset.opdracht;
+    if (!navigator.clipboard) {
+        prompt('Kopiëren via de knop is hier niet mogelijk. Selecteer en kopieer de opdracht hieronder:', tekst);
         return;
     }
-    location.reload();
+    navigator.clipboard.writeText(tekst).then(function () {
+        knop.textContent = '✅';
+        knop.disabled = true;
+        setTimeout(function () {
+            knop.textContent = '📋';
+            knop.disabled = false;
+        }, 1500);
+    }).catch(function () {
+        prompt('Kopiëren is niet gelukt. Selecteer en kopieer de opdracht hieronder:', tekst);
+    });
 }
 
 async function slaInstellingenOp() {
