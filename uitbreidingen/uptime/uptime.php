@@ -1,0 +1,1228 @@
+<?php
+require_once __DIR__ . '/basis.php';
+require_once MONITOR_MAP . '/sessie_start.php';
+if (!isset($_SESSION['ingelogd'])) {
+    header("Location: " . MONITOR_URL . "login.php");
+    exit;
+}
+// Toont actuele gegevens - nooit uit een cache laten komen (zie "Geleerde lessen").
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+
+require_once MONITOR_MAP . '/config.php';
+require_once MONITOR_MAP . '/csrf_functies.php';
+require_once MONITOR_MAP . '/instellingen_functies.php';
+require_once __DIR__ . '/uptime_functies.php';
+require_once __DIR__ . '/zelf_bijwerken_functies.php';
+
+// uptime.php
+//
+// Overzicht van de uptime van alle sites: of ze nu online zijn, de
+// percentages over 24 uur, 7 dagen, 30 dagen en een jaar, en de storingen.
+// Met ?site_id= de details van één site: een grafiek van de responstijd,
+// een balk met de laatste 90 dagen, het trefwoord en de storingen.
+// Bereikbaar via de knop "Uptime" in de samenvattingsbalk van index.php
+// van de monitor, en via de kolom Website.
+// Deze pagina hoort bij de uitbreiding in uitbreidingen/uptime.
+
+zorgUptimeTabellen($pdo);
+
+$programmaNaam = trim(haalInstelling($pdo, 'email_afzendernaam', '')) ?: 'Mijn Websites Monitor';
+$categorie     = ($_GET['categorie'] ?? 'eigen') === 'anderen' ? 'anderen' : 'eigen';
+$tab           = ($_GET['tab'] ?? '') === 'storingen' ? 'storingen' : 'overzicht';
+$detailId      = (int) ($_GET['site_id'] ?? 0);
+$inst          = uptimeInstellingen($pdo);
+
+$laatsteRun     = (string) haalInstelling($pdo, 'uptime_laatste_run', '');
+$samenvatting   = (string) haalInstelling($pdo, 'uptime_laatste_samenvatting', '');
+$verouderd      = uptimeControleVerouderd($pdo);
+
+function h($tekst): string
+{
+    return htmlspecialchars((string) $tekst, ENT_QUOTES, 'UTF-8');
+}
+
+function uptimePaginaUrl(array $anders): string
+{
+    global $categorie, $tab;
+    $param = array_filter(array_merge(['categorie' => $categorie, 'tab' => $tab], $anders), function ($w) {
+        return $w !== null && $w !== '';
+    });
+
+    return '?' . http_build_query($param, '', '&amp;');
+}
+
+function datumTijd(?string $datum): string
+{
+    return $datum ? date('d-m-Y H:i', strtotime($datum)) : '–';
+}
+
+function msTekst($ms): string
+{
+    return $ms === null ? '–' : number_format((int) $ms, 0, ',', '.') . ' ms';
+}
+
+function pctCel(?float $pct): string
+{
+    return '<span class="' . uptimePercentageKlasse($pct) . '">' . h(uptimeToonPercentage($pct)) . '</span>';
+}
+
+/** Het bolletje met de huidige stand van een site. */
+function nuCel(array $site, bool $verouderd): string
+{
+    if ((int) $site['uptime_actief'] !== 1) {
+        return '<span class="klein">Controle uit</span>';
+    }
+    if (empty($site['laatste_meting'])) {
+        return '<span class="klein">⚪ Nog niet gemeten</span>';
+    }
+    $status = (int) $site['status'];
+    $info   = uptimeStatusInfo($status);
+    $oud    = strtotime($site['laatste_meting']) < time() - UPTIME_VEROUDERD_MINUTEN * 60;
+    $titel  = 'Laatste meting: ' . datumTijd($site['laatste_meting'])
+        . ($site['status_sinds'] ? '. Zo sinds ' . datumTijd($site['status_sinds']) : '') . '.';
+    $html = '<span class="' . ($oud ? 'klein' : $info['klasse']) . '" title="' . h($titel) . '">' . $info['icoon'] . ' ' . h($info['tekst']) . '</span>';
+    if ($status === UPTIME_STORING || $status === UPTIME_GEBLOKKEERD) {
+        $html .= '<div class="klein">' . h(uptimeFoutTekst((int) $site['laatste_fouttype'], (int) $site['laatste_http'])) . '</div>';
+    }
+    if ($status === UPTIME_STORING && $site['storing_sinds']) {
+        $html .= '<div class="klein">Sinds ' . h(datumTijd($site['storing_sinds'])) . '</div>';
+    }
+    if ($oud) {
+        $html .= '<div class="klein">Geen recente meting</div>';
+    }
+
+    return $html;
+}
+
+$aantalPerCategorie = $pdo->query("SELECT categorie, COUNT(*) AS aantal FROM sites GROUP BY categorie")->fetchAll(PDO::FETCH_KEY_PAIR);
+$aantalEigen   = (int) ($aantalPerCategorie['eigen'] ?? 0);
+$aantalAnderen = (int) ($aantalPerCategorie['anderen'] ?? 0);
+
+// ------------------------------------------------------------------
+// Gegevens voor het overzicht (of voor één site)
+// ------------------------------------------------------------------
+$detail = null;
+if ($detailId > 0) {
+    $alle = uptimeHaalSites($pdo, null, true);
+    $detail = $alle[$detailId] ?? null;
+    if ($detail !== null) {
+        $categorie = $detail['categorie'] === 'anderen' ? 'anderen' : 'eigen';
+    }
+}
+
+$sites = uptimeHaalSites($pdo, $categorie, true);
+$tot7   = uptimeTotalenPerSite($pdo, 7);
+$tot30  = uptimeTotalenPerSite($pdo, 30);
+$tot365 = uptimeTotalenPerSite($pdo, 365);
+$aantalActief      = count(array_filter($sites, function ($s) { return (int) $s['uptime_actief'] === 1; }));
+$aantalGeblokkeerd = count(array_filter($sites, function ($s) { return (int) $s['uptime_actief'] === 1 && (int) $s['status'] === UPTIME_GEBLOKKEERD; }));
+$aantalStoring     = count(array_filter($sites, function ($s) { return (int) $s['uptime_actief'] === 1 && (int) $s['status'] === UPTIME_STORING; }));
+
+if ($detail === null) {
+    $tot24 = [];
+    foreach ($sites as $id => $s) {
+        $tot24[$id] = (int) $s['uptime_actief'] === 1 ? uptimeTotaal24Uur($pdo, $id) : null;
+    }
+    $stmt = $pdo->prepare("
+        SELECT st.*, s.domein FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
+        WHERE s.categorie = ? ORDER BY st.begin DESC LIMIT 200
+    ");
+    $stmt->execute([$categorie]);
+    $storingen = $stmt->fetchAll(PDO::FETCH_ASSOC);
+} else {
+    $stmt = $pdo->prepare("SELECT * FROM uptime_storingen WHERE site_id = ? ORDER BY begin DESC LIMIT 50");
+    $stmt->execute([$detailId]);
+    $storingen = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // Metingen van de laatste 24 uur, voor de grafiek.
+    $stmt = $pdo->prepare("SELECT tijdstip, status, responstijd_ms FROM uptime_metingen WHERE site_id = ? AND tijdstip >= ? ORDER BY tijdstip");
+    $stmt->execute([$detailId, date('Y-m-d H:i:s', time() - 86400)]);
+    $metingen24 = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // De laatste 90 dagen, voor de dagbalk.
+    $stmt = $pdo->prepare("SELECT * FROM uptime_dagtotalen WHERE site_id = ? AND datum >= ?");
+    $stmt->execute([$detailId, date('Y-m-d', time() - 89 * 86400)]);
+    $dagen = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $d) {
+        $dagen[$d['datum']] = $d;
+    }
+    $pct24 = uptimeTotaal24Uur($pdo, $detailId);
+}
+
+/**
+ * Grafiek (SVG) van de responstijd over de laatste 24 uur. Een lijn per
+ * aaneengesloten stuk met goede metingen; storingen als rode streepjes
+ * onderaan. Elk punt heeft een tooltip.
+ */
+function responstijdGrafiek(array $metingen): string
+{
+    if (!$metingen) {
+        return '<div class="leeg">Nog geen metingen in de laatste 24 uur.</div>';
+    }
+    $breedte = 900;
+    $hoogte  = 200;
+    $links   = 56;
+    $rechts  = 10;
+    $boven   = 10;
+    $onder   = 34;
+    $plotB   = $breedte - $links - $rechts;
+    $plotH   = $hoogte - $boven - $onder;
+    $eind    = time();
+    $begin   = $eind - 86400;
+
+    $max = 0;
+    foreach ($metingen as $m) {
+        if (uptimeIsGoed((int) $m['status']) && $m['responstijd_ms'] !== null) {
+            $max = max($max, (int) $m['responstijd_ms']);
+        }
+    }
+    // Een rond maximum voor de as: 500, 1000, 2000, 5000 ...
+    $stap = 250;
+    foreach ([250, 500, 1000, 2000, 2500, 5000, 10000, 20000] as $s) {
+        $stap = $s;
+        if ($max <= $s * 4) {
+            break;
+        }
+    }
+    $asMax = max($stap * 2, (int) ceil(max($max, 1) / $stap) * $stap);
+
+    $x = function (int $t) use ($begin, $links, $plotB): float {
+        return round($links + ($t - $begin) / 86400 * $plotB, 1);
+    };
+    $y = function (int $ms) use ($asMax, $boven, $plotH): float {
+        return round($boven + $plotH - min($ms, $asMax) / $asMax * $plotH, 1);
+    };
+
+    $svg = '<svg class="grafiek" viewBox="0 0 ' . $breedte . ' ' . $hoogte . '" role="img" aria-label="Responstijd van de laatste 24 uur">';
+
+    // Rasterlijnen en waarden op de y-as.
+    for ($w = 0; $w <= $asMax; $w += $stap) {
+        $yy = $y($w);
+        $svg .= '<line x1="' . $links . '" x2="' . ($breedte - $rechts) . '" y1="' . $yy . '" y2="' . $yy . '" class="raster"/>'
+            . '<text x="' . ($links - 6) . '" y="' . ($yy + 4) . '" text-anchor="end" class="as-tekst">' . h(number_format($w, 0, ',', '.')) . ' ms</text>';
+    }
+    // Tijden op de x-as, elke 3 uur.
+    $eersteUur = (int) (ceil($begin / 10800) * 10800);
+    for ($t = $eersteUur; $t <= $eind; $t += 10800) {
+        $svg .= '<text x="' . $x($t) . '" y="' . ($hoogte - 12) . '" text-anchor="middle" class="as-tekst">' . date('H:i', $t) . '</text>';
+    }
+
+    // Lijnstukken: onderbroken bij een storing of een gat van meer dan 12 minuten.
+    $stukken = [];
+    $huidig  = [];
+    $vorigeT = null;
+    $punten  = '';
+    $streepjes = '';
+    foreach ($metingen as $m) {
+        $t  = strtotime($m['tijdstip']);
+        $st = (int) $m['status'];
+        if (uptimeIsGoed($st) && $m['responstijd_ms'] !== null) {
+            if ($vorigeT !== null && $t - $vorigeT > 720 && $huidig) {
+                $stukken[] = $huidig;
+                $huidig = [];
+            }
+            $huidig[] = $x($t) . ',' . $y((int) $m['responstijd_ms']);
+            $punten .= '<circle cx="' . $x($t) . '" cy="' . $y((int) $m['responstijd_ms']) . '" r="5" class="punt"><title>'
+                . date('H:i', $t) . ' - ' . h(msTekst($m['responstijd_ms'])) . ($st === UPTIME_TRAAG ? ' (traag)' : '') . '</title></circle>';
+            $vorigeT = $t;
+        } else {
+            if ($huidig) {
+                $stukken[] = $huidig;
+                $huidig = [];
+            }
+            if ($st === UPTIME_STORING || $st === UPTIME_GEBLOKKEERD) {
+                $info = uptimeStatusInfo($st);
+                $streepjes .= '<rect x="' . ($x($t) - 2) . '" y="' . ($boven + $plotH + 2) . '" width="4" height="8" rx="1" class="'
+                    . ($st === UPTIME_STORING ? 'streep-rood' : 'streep-geel') . '"><title>' . date('H:i', $t) . ' - ' . h($info['tekst']) . '</title></rect>';
+            }
+            $vorigeT = null;
+        }
+    }
+    if ($huidig) {
+        $stukken[] = $huidig;
+    }
+    foreach ($stukken as $stuk) {
+        if (count($stuk) === 1) {
+            [$px, $py] = explode(',', $stuk[0]);
+            $svg .= '<circle cx="' . $px . '" cy="' . $py . '" r="2" class="lijn-punt"/>';
+        } else {
+            $svg .= '<polyline points="' . implode(' ', $stuk) . '" class="lijn"/>';
+        }
+    }
+
+    return $svg . $streepjes . $punten . '</svg>';
+}
+?>
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<script>
+// Voorkeur voor licht/donker zo vroeg mogelijk toepassen (vóór de rest van
+// de pagina rendert), zodat er geen flits van het verkeerde thema is.
+(function () {
+    var voorkeur = localStorage.getItem('thema_voorkeur');
+    if (voorkeur === 'licht' || voorkeur === 'donker') {
+        document.documentElement.setAttribute('data-thema', voorkeur);
+    }
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<?php echo uptimeFaviconTags($pdo); ?>
+<title>Uptime - <?php echo h($programmaNaam); ?></title>
+<style>
+
+body {
+    margin: 20px;
+    font-size: 13px;
+    font-family: Arial, sans-serif;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+h1 {
+    margin: 0 0 5px 0;
+}
+
+h2 {
+    font-size: 16px;
+    margin: 25px 0 10px 0;
+}
+
+.knop {
+    display: inline-block;
+    padding: 6px 12px;
+    background: #333;
+    color: white;
+    text-decoration: none;
+    border: none;
+    border-radius: 4px;
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.knop:hover:not(:disabled) {
+    background: #555;
+}
+
+.knop:disabled {
+    background: transparent;
+    color: var(--thema-uitleg-tekst);
+    outline: 1px dashed var(--thema-invoer-rand);
+    outline-offset: -1px;
+    cursor: not-allowed;
+}
+
+.knop-klein {
+    padding: 4px 9px;
+}
+
+/* Opslaan: blauw, zoals op de configuratiepagina. */
+.knop.opslaan,
+.knop.knop-blauw {
+    background: #1f6fa8;
+    color: white;
+}
+
+.knop.opslaan:hover,
+.knop.knop-blauw:hover:not(:disabled) {
+    background: #175a87;
+}
+
+/* Een knop waar je iets mee moet: geel met zwarte tekst. */
+.knop.knop-geel:not(:disabled) {
+    background: #f5c518;
+    color: #000;
+    font-weight: bold;
+}
+
+.knop.knop-geel:hover:not(:disabled) {
+    background: #ddb012;
+}
+
+/* Rechtsboven: de versie van deze uitbreiding, of een knop als er een
+   nieuwere versie is. */
+.zelf-versie {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border: 1px solid var(--thema-rand);
+    border-radius: 12px;
+    font-size: 12px;
+    color: var(--thema-uitleg-tekst);
+    white-space: nowrap;
+}
+
+.knop.zelf-nieuw:not(:disabled) {
+    background: #1f6fa8;
+    color: white;
+    font-weight: bold;
+    box-shadow: 0 0 0 2px var(--thema-kader-bg), 0 0 0 4px #f5c518;
+}
+
+/* Tabbladen: het gekozen tabblad blauw met witte tekst. */
+.tabbladen {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 20px 0 18px 0;
+    padding: 8px 8px 0 8px;
+    background: var(--thema-zebra);
+    border: 1px solid var(--thema-rand);
+    border-bottom: 4px solid #1f6fa8;
+    border-radius: 8px 8px 0 0;
+}
+
+.tabblad {
+    padding: 11px 20px;
+    border: 1px solid var(--thema-rand);
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    background: var(--thema-kader-bg);
+    color: var(--thema-tekst);
+    font-size: 15px;
+    font-weight: bold;
+    text-decoration: none;
+}
+
+.tabblad:hover:not(.actief) {
+    border-color: #1f6fa8;
+    color: var(--thema-link);
+}
+
+.tabblad.actief {
+    background: #1f6fa8;
+    border-color: #1f6fa8;
+    color: #fff;
+}
+
+.categorie-schakelaar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 15px;
+    flex-wrap: wrap;
+}
+
+.categorie-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    border-radius: 6px;
+    text-decoration: none;
+    color: var(--thema-tekst);
+    background: var(--thema-badge-bg);
+    border: 2px solid transparent;
+    font-size: 14px;
+}
+
+.categorie-tab.actief {
+    border-color: var(--thema-groen);
+    font-weight: bold;
+}
+
+.categorie-aantal {
+    display: inline-block;
+    min-width: 20px;
+    padding: 1px 6px;
+    border-radius: 10px;
+    background: var(--thema-rand);
+    font-size: 12px;
+    text-align: center;
+}
+
+.uitleg {
+    margin-bottom: 15px;
+    padding: 12px 15px;
+    border: 1px solid var(--thema-rand);
+    background: var(--thema-zebra);
+    border-radius: 6px;
+    line-height: 1.5;
+}
+
+.uitleg.waarschuwing {
+    border: 2px solid #f5c518;
+}
+
+.uitleg.fout {
+    border: 2px solid var(--thema-rood);
+}
+
+.werkbalk {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.paneel {
+    margin-bottom: 15px;
+    padding: 12px 15px;
+    border: 1px solid var(--thema-rand);
+    background: var(--thema-kader-bg);
+    border-radius: 6px;
+}
+
+.paneel .regel {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+
+.paneel label {
+    display: inline;
+    font-weight: normal;
+}
+
+table {
+    border-collapse: collapse;
+    width: 100%;
+    margin-bottom: 10px;
+}
+
+th {
+    background: var(--thema-kop-bg);
+    color: var(--thema-kop-tekst);
+    padding: 6px 4px;
+    text-align: left;
+    vertical-align: top;
+    font-weight: bold;
+}
+
+td {
+    padding: 5px 4px;
+    border-bottom: 1px solid var(--thema-rand);
+    vertical-align: top;
+}
+
+tr.gedimd td {
+    opacity: 0.55;
+}
+
+td.getal, th.getal {
+    text-align: right;
+    white-space: nowrap;
+}
+
+select,
+input[type="number"],
+input[type="text"] {
+    background: var(--thema-invoer-bg);
+    color: var(--thema-invoer-tekst);
+    border: 1px solid var(--thema-invoer-rand);
+    border-radius: 4px;
+    padding: 3px 4px;
+}
+
+input[type="number"] {
+    width: 60px;
+}
+
+input[type="text"] {
+    width: 320px;
+    max-width: 100%;
+}
+
+.klein {
+    color: var(--thema-uitleg-tekst);
+}
+
+.groen {
+    color: var(--thema-groen);
+}
+
+.rood {
+    color: var(--thema-rood);
+}
+
+.geel {
+    color: var(--thema-geel);
+}
+
+.leeg {
+    padding: 15px;
+    color: var(--thema-uitleg-tekst);
+    border: 1px dashed var(--thema-rand);
+    border-radius: 6px;
+}
+
+/* Kaartjes met de cijfers van één site. */
+.kaartjes {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 15px;
+}
+
+.kaartje {
+    min-width: 120px;
+    padding: 10px 14px;
+    border: 1px solid var(--thema-rand);
+    border-radius: 6px;
+    background: var(--thema-kader-bg);
+}
+
+.kaartje .label {
+    font-size: 12px;
+    color: var(--thema-uitleg-tekst);
+    margin-bottom: 4px;
+}
+
+.kaartje .waarde {
+    font-size: 20px;
+    font-weight: bold;
+}
+
+/* De toelichting onder "Storing" in het kaartje Nu: gewoon klein. */
+.kaartje .waarde .klein {
+    font-size: 12px;
+    font-weight: normal;
+}
+
+/* Grafiek van de responstijd. */
+.grafiek-kader {
+    padding: 10px;
+    border: 1px solid var(--thema-rand);
+    border-radius: 6px;
+    background: var(--thema-kader-bg);
+    margin-bottom: 15px;
+}
+
+.grafiek {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+
+.grafiek .raster {
+    stroke: var(--thema-rand);
+    stroke-width: 1;
+}
+
+.grafiek .as-tekst {
+    fill: var(--thema-uitleg-tekst);
+    font-size: 11px;
+    font-family: Arial, sans-serif;
+}
+
+.grafiek .lijn {
+    fill: none;
+    stroke: var(--thema-link);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+.grafiek .lijn-punt {
+    fill: var(--thema-link);
+}
+
+/* Onzichtbare, ruime doelen voor de tooltip per meting. */
+.grafiek .punt {
+    fill: transparent;
+}
+
+.grafiek .punt:hover {
+    fill: var(--thema-link);
+    fill-opacity: 0.35;
+}
+
+.grafiek .streep-rood {
+    fill: var(--thema-rood);
+}
+
+.grafiek .streep-geel {
+    fill: var(--thema-geel);
+}
+
+/* De laatste 90 dagen als balk: één vakje per dag. */
+.dagbalk {
+    display: flex;
+    gap: 2px;
+    margin: 6px 0 4px 0;
+}
+
+.dagbalk span {
+    flex: 1;
+    height: 28px;
+    border-radius: 2px;
+    background: var(--thema-rand);
+}
+
+.dagbalk span.groen { background: var(--thema-groen); }
+.dagbalk span.geel  { background: var(--thema-geel); }
+.dagbalk span.rood  { background: var(--thema-rood); }
+
+.dagbalk-as {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--thema-uitleg-tekst);
+    margin-bottom: 15px;
+}
+
+#ua-uitkomst table {
+    margin-top: 10px;
+}
+
+/* Eigen venster voor vragen en meldingen (zie toonDialoog()). */
+.dialoog {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(0, 0, 0, 0.55);
+}
+
+.dialoog[hidden] {
+    display: none;
+}
+
+.dialoog-venster {
+    max-width: 560px;
+    width: 100%;
+    max-height: 85vh;
+    overflow-y: auto;
+    padding: 20px 22px;
+    border: 1px solid var(--thema-rand);
+    border-radius: 8px;
+    background: var(--thema-kader-bg);
+    color: var(--thema-tekst);
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+}
+
+.dialoog-tekst {
+    font-size: 14px;
+    line-height: 1.5;
+    white-space: pre-line;
+}
+
+.dialoog-knoppen {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px;
+}
+
+.dialoog-knoppen .knop {
+    padding: 8px 18px;
+    font-size: 14px;
+}
+
+</style>
+<?php include MONITOR_MAP . '/responsive_stijlen.php'; ?>
+</head>
+<body>
+<header>
+    <div>
+        <h1>⏱️ Uptime<?php echo $detail !== null ? ': ' . h($detail['domein']) : ''; ?></h1>
+        <div class="klein">Of de sites bereikbaar zijn, elke 5 minuten gecontroleerd zoals een bezoeker ze opvraagt.<?php echo hulpIcoon('uptime', 'Hoe de uptime-controle werkt: wat er gemeten wordt, wanneer iets een storing is, en wat je op deze pagina ziet.'); ?></div>
+    </div>
+    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+        <span id="zelf-versie" class="zelf-versie" title="Versie van de uitbreiding Uptime">Versie <?php echo h(UPTIME_UITBREIDING_VERSIE); ?></span>
+        <button type="button" class="knop" onclick="history.back()" style="padding: 8px 12px;" title="Eén stap terug">←</button>
+        <?php if ($detail !== null): ?>
+        <a class="knop" href="<?php echo uptimePaginaUrl(['site_id' => null]); ?>">Naar het overzicht</a>
+        <?php endif; ?>
+        <a class="knop" href="<?php echo MONITOR_URL; ?>index.php?categorie=<?php echo urlencode($categorie); ?>">Terug naar monitor</a>
+    </div>
+</header>
+
+<?php if ($verouderd): ?>
+<div class="uitleg waarschuwing">⚠️ <?php if ($laatsteRun === ''): ?>De uptime-controle heeft nog niet gedraaid.<?php else: ?>De laatste volledige uptime-controle was op <strong><?php echo h(datumTijd($laatsteRun)); ?></strong>; dat is te lang geleden.<?php endif; ?>
+    Stel een cronjob in die elke 5 minuten draait (zie <a href="#" onclick="toonInstellingen(); return false;">Instellingen</a>), anders worden storingen niet opgemerkt.<?php echo hulpIcoon('uptime-cron', 'De cronjob voert elke 5 minuten de controle uit. Zonder cronjob wordt er alleen gemeten als je op Nu controleren klikt.'); ?></div>
+<?php endif; ?>
+
+<?php if ($detail === null && $aantalGeblokkeerd > 0): ?>
+<div class="uitleg waarschuwing">⚠️ <?php echo $aantalGeblokkeerd; ?> site(s) houden de monitor tegen met een firewall of beveiligingsdienst. Dat is geen storing, maar zo kan de monitor die site(s) niet controleren. Zet het IP-adres van de monitorserver op de uitzonderingslijst van die site(s), bijvoorbeeld in Admin Tools.<?php echo hulpIcoon('uptime-geblokkeerd', 'Wat Geblokkeerd betekent en hoe je de monitor op een uitzonderingslijst zet.'); ?></div>
+<?php endif; ?>
+
+<?php if ($detailId > 0 && $detail === null): ?>
+<div class="uitleg fout">Deze site bestaat niet (meer) in de monitor.</div>
+<?php endif; ?>
+
+<?php if ($detail === null): ?>
+<div class="categorie-schakelaar">
+    <a href="<?php echo uptimePaginaUrl(['categorie' => 'eigen']); ?>" class="categorie-tab<?php echo $categorie === 'eigen' ? ' actief' : ''; ?>">
+        🏠 Eigen websites <span class="categorie-aantal"><?php echo $aantalEigen; ?></span>
+    </a>
+    <a href="<?php echo uptimePaginaUrl(['categorie' => 'anderen']); ?>" class="categorie-tab<?php echo $categorie === 'anderen' ? ' actief' : ''; ?>">
+        👥 Websites van anderen <span class="categorie-aantal"><?php echo $aantalAnderen; ?></span>
+    </a>
+</div>
+<?php endif; ?>
+
+<div class="werkbalk">
+    <button type="button" class="knop knop-geel" id="knop-controleren" onclick="controleren()" <?php echo $aantalActief === 0 ? 'disabled' : ''; ?> title="Controleert nu alle sites in deze categorie waar de controle aan staat"><span class="icoon-glyph">▶</span> Nu controleren (<?php echo $aantalActief; ?>)</button>
+    <button type="button" class="knop" onclick="toonInstellingen()"><span class="icoon-glyph">⚙️</span> Instellingen</button>
+    <span id="voortgang-tekst" class="klein"><?php echo $laatsteRun !== '' ? 'Laatste controle: ' . h(datumTijd($laatsteRun)) . ($samenvatting !== '' ? ' - ' . h($samenvatting) : '') : ''; ?></span>
+</div>
+
+<div class="paneel" id="instellingen" style="display: none;">
+    <div class="regel">
+        <label><strong>Hoe stelt de monitor zich voor?</strong></label>
+        <?php echo hulpIcoon('uptime-useragent', 'De user-agent is de naam waarmee de monitor zich bij elke site meldt. De eigen naam is eerlijk en herkenbaar; de browsernaam is gelijk aan die van de dagelijkse controle.'); ?>
+    </div>
+    <div class="regel">
+        <input type="radio" name="inst-useragent" id="inst-ua-eigen" value="eigen" <?php echo $inst['useragent'] === 'eigen' ? 'checked' : ''; ?>>
+        <label for="inst-ua-eigen">Met een <strong>eigen, herkenbare naam</strong> als monitor (aanbevolen)</label>
+    </div>
+    <div class="regel">
+        <input type="radio" name="inst-useragent" id="inst-ua-browser" value="browser" <?php echo $inst['useragent'] === 'browser' ? 'checked' : ''; ?>>
+        <label for="inst-ua-browser">Als <strong>browser</strong>, net als de dagelijkse controle van de monitor</label>
+    </div>
+    <div class="regel">
+        <button type="button" class="knop knop-klein" id="knop-ua-test" onclick="vergelijkUserAgents()"><span class="icoon-glyph">🧪</span> Beide vergelijken op alle sites</button>
+        <span class="klein">Vraagt elke site één keer op met beide namen en zet de uitkomsten naast elkaar. Er wordt niets opgeslagen.</span>
+    </div>
+    <div id="ua-uitkomst"></div>
+    <hr style="border: none; border-top: 1px solid var(--thema-rand); margin: 12px 0;">
+    <div class="regel">
+        <label for="inst-traag">Een site is <strong>traag</strong> als het antwoord langer duurt dan</label>
+        <input type="number" id="inst-traag" min="1" max="30" value="<?php echo (int) $inst['traag_sec']; ?>">
+        <label>seconden (traag telt niet als storing)</label>
+    </div>
+    <div class="regel">
+        <label for="inst-drempel">Een <strong>storing</strong> melden na</label>
+        <select id="inst-drempel">
+            <?php foreach ([1 => '1 mislukte controle (na de herhaling binnen dezelfde controle)', 2 => '2 mislukte controles op rij (ongeveer 5 minuten later)', 3 => '3 mislukte controles op rij (ongeveer 10 minuten later)'] as $w => $label): ?>
+            <option value="<?php echo $w; ?>" <?php echo $inst['drempel'] === $w ? 'selected' : ''; ?>><?php echo h($label); ?></option>
+            <?php endforeach; ?>
+        </select>
+        <?php echo hulpIcoon('uptime-storingen', 'Elke mislukte meting wordt binnen dezelfde controle na 20 seconden herhaald. Pas daarna telt hij. Hier kies je hoeveel controles op rij moeten mislukken voordat er een storing wordt gemeld.'); ?>
+    </div>
+    <div class="regel">
+        <label for="inst-bewaar">Losse metingen bewaren gedurende</label>
+        <input type="number" id="inst-bewaar" min="30" max="730" value="<?php echo (int) $inst['bewaar_dagen']; ?>">
+        <label>dagen (storingen en dagtotalen blijven altijd bewaard)</label>
+        <?php echo hulpIcoon('uptime-bewaren', 'Hoeveel ruimte de metingen in de database innemen, en wat er bewaard blijft na de bewaartermijn.'); ?>
+    </div>
+    <div class="regel">
+        <input type="checkbox" id="inst-mail" <?php echo $inst['mail'] ? 'checked' : ''; ?>>
+        <label for="inst-mail">Een <strong>e-mail</strong> sturen bij een storing (naar het adres bij Configuratie &gt; E-mail)</label>
+    </div>
+    <div class="regel">
+        <input type="checkbox" id="inst-mail-herstel" <?php echo $inst['mail_herstel'] ? 'checked' : ''; ?>>
+        <label for="inst-mail-herstel">Ook een e-mail sturen als de site <strong>weer online</strong> is</label>
+    </div>
+    <div class="regel">
+        <input type="checkbox" id="inst-mail-anderen" <?php echo $inst['mail_anderen'] ? 'checked' : ''; ?>>
+        <label for="inst-mail-anderen">Ook e-mails sturen voor <strong>websites van anderen</strong></label>
+    </div>
+    <div class="regel">
+        <button type="button" class="knop opslaan" onclick="slaInstellingenOp()">Opslaan</button>
+    </div>
+    <div class="klein"><?php echo hulpIcoon('uptime-cron', 'De cronjob voert elke 5 minuten de controle uit, met dezelfde geheime cron-code als de gewone cronjob van de monitor.'); ?>
+        <strong>Cronjob:</strong> laat elke 5 minuten (<code>*/5 * * * *</code>) dit draaien, met dezelfde geheime cron-code als de gewone cronjob (Configuratie). Bij voorkeur via PHP op de commandoregel:<br>
+        <code>php <?php echo h(realpath(__DIR__) ?: __DIR__); ?>/cron_uptime.php --cron_code=...</code><br>
+        of via een URL: <code>…/uitbreidingen/uptime/cron_uptime.php?cron_code=...</code>
+    </div>
+</div>
+
+<?php if ($detail === null): ?>
+
+<nav class="tabbladen">
+    <a class="tabblad<?php echo $tab === 'overzicht' ? ' actief' : ''; ?>" href="<?php echo uptimePaginaUrl(['tab' => 'overzicht']); ?>">📊 Overzicht</a>
+    <a class="tabblad<?php echo $tab === 'storingen' ? ' actief' : ''; ?>" href="<?php echo uptimePaginaUrl(['tab' => 'storingen']); ?>">🔴 Storingen<?php echo $aantalStoring > 0 ? ' (' . $aantalStoring . ' nu)' : ''; ?></a>
+</nav>
+
+<?php if ($tab === 'overzicht'): ?>
+
+<?php if (!$sites): ?>
+<div class="leeg">Er staan geen sites in deze categorie.</div>
+<?php else: ?>
+<table class="responsive-tabel">
+<tr>
+    <th>Website</th>
+    <th>Nu<?php echo hulpIcoon('uptime-meten', 'Online, Traag, Storing of Geblokkeerd: de uitkomst van de laatste controle.'); ?></th>
+    <th class="getal">Responstijd</th>
+    <th class="getal">24 uur</th>
+    <th class="getal">7 dagen</th>
+    <th class="getal">30 dagen</th>
+    <th class="getal">1 jaar</th>
+    <th class="getal">Storingen<br><span style="font-weight: normal;">30 dagen</span></th>
+    <th>Controle<?php echo hulpIcoon('uptime-per-site', 'Per site de controle aan- of uitzetten, bijvoorbeeld tijdens groot onderhoud. Met de controle uit wordt een lopende storing afgesloten.'); ?></th>
+</tr>
+<?php foreach ($sites as $id => $s): ?>
+<?php $aan = (int) $s['uptime_actief'] === 1; ?>
+<tr class="<?php echo $aan ? '' : 'gedimd'; ?>">
+    <td data-label="Website"><a href="<?php echo uptimePaginaUrl(['site_id' => $id, 'tab' => null]); ?>"><?php echo h($s['domein']); ?></a><?php echo $s['trefwoord'] !== '' ? ' <span class="klein" title="Er wordt gecontroleerd of dit trefwoord op de pagina staat">🔎</span>' : ''; ?></td>
+    <td data-label="Nu"><?php echo nuCel($s, $verouderd); ?></td>
+    <td data-label="Responstijd" class="getal"><?php echo $aan && uptimeIsGoed((int) $s['status']) ? h(msTekst($s['laatste_ms'])) : '–'; ?></td>
+    <td data-label="24 uur" class="getal"><?php echo pctCel($tot24[$id] ?? null); ?></td>
+    <td data-label="7 dagen" class="getal"><?php echo pctCel($tot7[$id]['pct'] ?? null); ?></td>
+    <td data-label="30 dagen" class="getal"><?php echo pctCel($tot30[$id]['pct'] ?? null); ?></td>
+    <td data-label="1 jaar" class="getal"><?php echo pctCel($tot365[$id]['pct'] ?? null); ?></td>
+    <td data-label="Storingen (30 d)" class="getal"><?php $n = (int) ($tot30[$id]['storingen'] ?? 0); echo $n > 0 ? '<span class="rood">' . $n . '</span>' : '<span class="klein">0</span>'; ?></td>
+    <td data-label="Controle"><label style="font-weight: normal; display: inline;"><input type="checkbox" <?php echo $aan ? 'checked' : ''; ?> onchange="zetControle(this, <?php echo $id; ?>)"> aan</label></td>
+</tr>
+<?php endforeach; ?>
+</table>
+<?php endif; ?>
+
+<?php else: ?>
+
+<?php if (!$storingen): ?>
+<div class="leeg">Er zijn nog geen storingen geweest bij de sites in deze categorie.</div>
+<?php else: ?>
+<table class="responsive-tabel">
+<tr>
+    <th>Website</th>
+    <th>Begin</th>
+    <th>Einde</th>
+    <th>Duur</th>
+    <th>Oorzaak</th>
+</tr>
+<?php foreach ($storingen as $st): ?>
+<tr>
+    <td data-label="Website"><a href="<?php echo uptimePaginaUrl(['site_id' => (int) $st['site_id'], 'tab' => null]); ?>"><?php echo h($st['domein']); ?></a></td>
+    <td data-label="Begin"><?php echo h(datumTijd($st['begin'])); ?></td>
+    <td data-label="Einde"><?php echo $st['einde'] ? h(datumTijd($st['einde'])) : '<span class="rood"><strong>Nog bezig</strong></span>'; ?></td>
+    <td data-label="Duur"><?php echo h(uptimeDuurTekst(($st['einde'] ? strtotime($st['einde']) : time()) - strtotime($st['begin']))); ?></td>
+    <td data-label="Oorzaak"><?php echo h($st['oorzaak']); ?></td>
+</tr>
+<?php endforeach; ?>
+</table>
+<?php endif; ?>
+
+<?php endif; ?>
+
+<?php elseif ($detail !== null): ?>
+<?php
+$aan  = (int) $detail['uptime_actief'] === 1;
+$id   = $detailId;
+$gem  = $tot30[$id]['gem_ms'] ?? null;
+?>
+<div class="kaartjes">
+    <div class="kaartje"><div class="label">Nu</div><div class="waarde" style="font-size: 16px;"><?php echo nuCel($detail, $verouderd); ?></div></div>
+    <div class="kaartje"><div class="label">24 uur</div><div class="waarde"><?php echo pctCel($pct24); ?></div></div>
+    <div class="kaartje"><div class="label">7 dagen</div><div class="waarde"><?php echo pctCel($tot7[$id]['pct'] ?? null); ?></div></div>
+    <div class="kaartje"><div class="label">30 dagen</div><div class="waarde"><?php echo pctCel($tot30[$id]['pct'] ?? null); ?></div></div>
+    <div class="kaartje"><div class="label">1 jaar</div><div class="waarde"><?php echo pctCel($tot365[$id]['pct'] ?? null); ?></div></div>
+    <div class="kaartje"><div class="label">Gem. responstijd (30 d)</div><div class="waarde"><?php echo h(msTekst($gem)); ?></div></div>
+</div>
+
+<div class="paneel">
+    <div class="regel">
+        <input type="checkbox" id="site-actief" <?php echo $aan ? 'checked' : ''; ?> onchange="zetControle(this, <?php echo $id; ?>)">
+        <label for="site-actief">De uptime van deze site <strong>controleren</strong></label>
+        <?php echo hulpIcoon('uptime-per-site', 'Per site de controle aan- of uitzetten, bijvoorbeeld tijdens groot onderhoud. Met de controle uit wordt een lopende storing afgesloten.'); ?>
+    </div>
+    <div class="regel">
+        <label for="site-trefwoord"><strong>Trefwoord</strong> dat altijd op de homepage staat (leeg = niet controleren):</label>
+        <input type="text" id="site-trefwoord" maxlength="255" value="<?php echo h($detail['trefwoord']); ?>">
+        <button type="button" class="knop opslaan knop-klein" onclick="slaTrefwoordOp(<?php echo $id; ?>)">Opslaan</button>
+        <?php echo hulpIcoon('uptime-trefwoord', 'Met een trefwoord telt een pagina pas als online als dat woord erop staat. Zo valt ook een foutpagina op die toch de code 200 (in orde) teruggeeft.'); ?>
+    </div>
+    <div class="klein">Gecontroleerd adres: <?php echo h(bepaalSiteUrl($detail)); ?></div>
+</div>
+
+<h2>Responstijd, laatste 24 uur</h2>
+<div class="grafiek-kader"><?php echo responstijdGrafiek($metingen24); ?></div>
+
+<h2>Laatste 90 dagen</h2>
+<div class="dagbalk">
+<?php for ($i = 89; $i >= 0; $i--):
+    $datum = date('Y-m-d', time() - $i * 86400);
+    $d = $dagen[$datum] ?? null;
+    $pct = $d ? uptimePercentage((int) $d['metingen'], (int) $d['storing'], (int) $d['geblokkeerd'] + (int) $d['onbekend']) : null;
+    $titel = date('d-m-Y', strtotime($datum)) . ': ' . ($pct === null ? 'geen metingen' : uptimeToonPercentage($pct) . ((int) $d['storing'] > 0 ? ', ' . (int) $d['storing'] . ' mislukte meting(en)' : ''));
+?>
+    <span class="<?php echo $pct === null ? '' : uptimePercentageKlasse($pct); ?>" title="<?php echo h($titel); ?>"></span>
+<?php endfor; ?>
+</div>
+<div class="dagbalk-as"><span><?php echo date('d-m-Y', time() - 89 * 86400); ?></span><span>vandaag</span></div>
+
+<h2>Storingen</h2>
+<?php if (!$storingen): ?>
+<div class="leeg">Er zijn nog geen storingen geweest bij deze site.</div>
+<?php else: ?>
+<table class="responsive-tabel">
+<tr>
+    <th>Begin</th>
+    <th>Einde</th>
+    <th>Duur</th>
+    <th>Oorzaak</th>
+</tr>
+<?php foreach ($storingen as $st): ?>
+<tr>
+    <td data-label="Begin"><?php echo h(datumTijd($st['begin'])); ?></td>
+    <td data-label="Einde"><?php echo $st['einde'] ? h(datumTijd($st['einde'])) : '<span class="rood"><strong>Nog bezig</strong></span>'; ?></td>
+    <td data-label="Duur"><?php echo h(uptimeDuurTekst(($st['einde'] ? strtotime($st['einde']) : time()) - strtotime($st['begin']))); ?></td>
+    <td data-label="Oorzaak"><?php echo h($st['oorzaak']); ?></td>
+</tr>
+<?php endforeach; ?>
+</table>
+<?php endif; ?>
+
+<?php endif; ?>
+
+<div id="dialoog" class="dialoog" hidden>
+    <div class="dialoog-venster" role="dialog" aria-modal="true">
+        <div id="dialoog-tekst" class="dialoog-tekst"></div>
+        <div class="dialoog-knoppen">
+            <button type="button" class="knop" id="dialoog-annuleer">Annuleren</button>
+            <button type="button" class="knop knop-blauw" id="dialoog-ok">OK</button>
+        </div>
+    </div>
+</div>
+
+<script>
+var CSRF = <?php echo json_encode(haalCsrfToken()); ?>;
+var CATEGORIE = <?php echo json_encode($categorie); ?>;
+
+// Pakt de velden in als één base64-veld "pb" (wordt in sessie_start.php
+// weer uitgepakt), net als op de andere pagina's: zo weigert de firewall
+// van de hostingpartij het verzoek niet om de inhoud.
+function ingepakteBody(velden) {
+    var bytes = new TextEncoder().encode(velden.toString());
+    var binair = '';
+    for (var i = 0; i < bytes.length; i++) {
+        binair += String.fromCharCode(bytes[i]);
+    }
+    return 'pb=' + encodeURIComponent(btoa(binair));
+}
+
+function stuur(actie, gegevens) {
+    var velden = new URLSearchParams();
+    velden.append('actie', actie);
+    velden.append('csrf_token', CSRF);
+    Object.keys(gegevens || {}).forEach(function (k) { velden.append(k, gegevens[k]); });
+    return fetch('uptime_actie.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: ingepakteBody(velden),
+        cache: 'no-store',
+        credentials: 'same-origin'
+    })
+        .then(function (r) { return r.text(); })
+        .then(function (tekst) {
+            try {
+                return JSON.parse(tekst);
+            } catch (e) {
+                return { succes: false, foutmelding: 'Onverwacht antwoord van de monitor: ' + tekst.substring(0, 200) };
+            }
+        })
+        .catch(function (e) { return { succes: false, foutmelding: 'Verbinding met de monitor mislukt: ' + e }; });
+}
+
+function escape(tekst) {
+    var div = document.createElement('div');
+    div.textContent = tekst == null ? '' : String(tekst);
+    return div.innerHTML;
+}
+
+function toonInstellingen() {
+    var paneel = document.getElementById('instellingen');
+    paneel.style.display = paneel.style.display === 'block' ? 'none' : 'block';
+    if (paneel.style.display === 'block') {
+        paneel.scrollIntoView({ block: 'nearest' });
+    }
+}
+
+// ------------------------------------------------------------------
+// Controleren en instellingen
+// ------------------------------------------------------------------
+
+async function controleren() {
+    var knop = document.getElementById('knop-controleren');
+    var tekst = document.getElementById('voortgang-tekst');
+    knop.disabled = true;
+    tekst.textContent = '⏳ Bezig met controleren; als een site niet goed antwoordt, duurt het 20 seconden langer…';
+    var r = await stuur('controleren', { categorie: CATEGORIE });
+    if (!r.succes) {
+        knop.disabled = false;
+        tekst.textContent = '';
+        await meld(r.foutmelding || 'Controleren mislukt.');
+        return;
+    }
+    location.reload();
+}
+
+async function slaInstellingenOp() {
+    var ua = document.querySelector('input[name="inst-useragent"]:checked');
+    var r = await stuur('instellingen', {
+        useragent: ua ? ua.value : 'eigen',
+        traag_sec: document.getElementById('inst-traag').value,
+        drempel: document.getElementById('inst-drempel').value,
+        bewaar_dagen: document.getElementById('inst-bewaar').value,
+        mail: document.getElementById('inst-mail').checked ? 1 : 0,
+        mail_herstel: document.getElementById('inst-mail-herstel').checked ? 1 : 0,
+        mail_anderen: document.getElementById('inst-mail-anderen').checked ? 1 : 0
+    });
+    await meld(r.succes ? '✅ Opgeslagen.' : (r.foutmelding || 'Opslaan mislukt.'));
+    if (r.succes) {
+        location.reload();
+    }
+}
+
+async function zetControle(vakje, siteId) {
+    if (!vakje.checked && !await bevestig('De uptime-controle voor deze site uitzetten?\n\nEen lopende storing wordt dan afgesloten. De metingen tot nu toe blijven bewaard.', 'Uitzetten')) {
+        vakje.checked = true;
+        return;
+    }
+    vakje.disabled = true;
+    var r = await stuur('site', { site_id: siteId, actief: vakje.checked ? '1' : '0' });
+    if (!r.succes) {
+        await meld(r.foutmelding || 'Opslaan mislukt.');
+        vakje.checked = !vakje.checked;
+        vakje.disabled = false;
+        return;
+    }
+    location.reload();
+}
+
+async function slaTrefwoordOp(siteId) {
+    var r = await stuur('site', { site_id: siteId, trefwoord: document.getElementById('site-trefwoord').value });
+    await meld(r.succes ? '✅ Opgeslagen. Het trefwoord telt mee vanaf de volgende controle.' : (r.foutmelding || 'Opslaan mislukt.'));
+}
+
+async function vergelijkUserAgents() {
+    var knop = document.getElementById('knop-ua-test');
+    var plek = document.getElementById('ua-uitkomst');
+    knop.disabled = true;
+    plek.innerHTML = '<p class="klein">⏳ Bezig: elke site wordt twee keer opgevraagd. Dat kan een minuut duren…</p>';
+    var r = await stuur('useragent_test', {});
+    knop.disabled = false;
+    if (!r.succes) {
+        plek.innerHTML = '<p class="rood">❌ ' + escape(r.foutmelding) + '</p>';
+        return;
+    }
+    var verschil = 0;
+    var html = '<table class="responsive-tabel"><tr><th>Website</th><th>Eigen naam</th><th>Als browser</th><th>Zelfde uitkomst</th></tr>';
+    r.rijen.forEach(function (rij) {
+        if (!rij.gelijk) {
+            verschil++;
+        }
+        var cel = function (u) {
+            return '<span class="' + escape(u.klasse) + '">' + escape(u.tekst) + '</span>' + (u.detail ? '<div class="klein">' + escape(u.detail) + '</div>' : '');
+        };
+        html += '<tr><td data-label="Website">' + escape(rij.domein) + '</td>'
+            + '<td data-label="Eigen naam">' + cel(rij.eigen) + '</td>'
+            + '<td data-label="Als browser">' + cel(rij.browser) + '</td>'
+            + '<td data-label="Zelfde uitkomst">' + (rij.gelijk ? '<span class="groen">✅ Ja</span>' : '<span class="rood"><strong>❌ Nee</strong></span>') + '</td></tr>';
+    });
+    html += '</table>';
+    var conclusie = verschil === 0
+        ? '<p class="groen"><strong>✅ Op alle sites is de uitkomst met beide namen gelijk.</strong> De eigen naam kan dus veilig gebruikt worden.</p>'
+        : '<p class="rood"><strong>Op ' + verschil + ' site(s) verschilt de uitkomst.</strong> Zet de monitor daar op de uitzonderingslijst, of kies (voorlopig) voor de browsernaam.</p>';
+    plek.innerHTML = conclusie + html;
+}
+
+// ------------------------------------------------------------------
+// Eigen vensters voor vragen en meldingen
+// ------------------------------------------------------------------
+// In plaats van confirm() en alert() van de browser: die kan een browser
+// stilletjes blokkeren, waarna een knop niets lijkt te doen.
+function toonDialoog(tekst, soort, okTekst) {
+    return new Promise(function (klaar) {
+        var blok     = document.getElementById('dialoog');
+        var ok       = document.getElementById('dialoog-ok');
+        var annuleer = document.getElementById('dialoog-annuleer');
+        document.getElementById('dialoog-tekst').textContent = tekst;
+        ok.textContent = okTekst || 'OK';
+        annuleer.hidden = soort === 'meld';
+        blok.hidden = false;
+        ok.focus();
+
+        function sluit(waarde) {
+            blok.hidden = true;
+            ok.onclick = annuleer.onclick = null;
+            document.removeEventListener('keydown', toets, true);
+            klaar(waarde);
+        }
+        function toets(e) {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                sluit(soort === 'meld');
+            } else if (e.key === 'Enter' && document.activeElement !== annuleer) {
+                e.preventDefault();
+                sluit(true);
+            }
+        }
+        ok.onclick = function () { sluit(true); };
+        annuleer.onclick = function () { sluit(false); };
+        document.addEventListener('keydown', toets, true);
+    });
+}
+
+function bevestig(tekst, okTekst) {
+    return toonDialoog(tekst, 'bevestig', okTekst);
+}
+
+function meld(tekst) {
+    return toonDialoog(tekst, 'meld');
+}
+
+// ------------------------------------------------------------------
+// Deze uitbreiding zelf bijwerken
+// ------------------------------------------------------------------
+// Rechtsboven staat de versie. Is er op GitHub een nieuwere, dan wordt
+// dat een knop; die werkt de uitbreiding meteen bij.
+var ZELF = null;
+
+function zelfControle(opnieuw) {
+    stuur('zelf_controle', { opnieuw: opnieuw ? 1 : 0 }).then(function (r) {
+        var plek = document.getElementById('zelf-versie');
+        if (!plek || !r.succes) {
+            return;
+        }
+        ZELF = r;
+        if (r.nieuwer) {
+            var knop = document.createElement('button');
+            knop.type = 'button';
+            knop.id = 'zelf-versie';
+            knop.className = 'knop zelf-nieuw';
+            knop.title = 'Nu geïnstalleerd: versie ' + r.huidig + '. Klik om bij te werken.';
+            knop.textContent = '⬆️ Nieuwe versie ' + r.nieuwste + ' beschikbaar (nu ' + r.huidig + ')';
+            knop.onclick = function () { zelfBijwerken(knop); };
+            plek.replaceWith(knop);
+        } else {
+            plek.title = 'Versie van de uitbreiding Uptime. ' + (r.ok
+                ? 'Dit is de nieuwste versie.'
+                : 'Kon niet nagaan of er een nieuwere versie is: ' + r.fout);
+        }
+    });
+}
+
+async function zelfBijwerken(knop) {
+    var r = ZELF || {};
+    var tekst = 'De uitbreiding Uptime bijwerken van versie ' + r.huidig + ' naar ' + r.nieuwste + '?'
+        + (r.wijzigingen && r.wijzigingen.length ? '\n\nWat er nieuw is:\n• ' + r.wijzigingen.join('\n• ') : '')
+        + '\n\nDe huidige versie wordt eerst bewaard als uitbreidingen/uptime-vorige-versie.zip. Je instellingen, metingen en storingen blijven gewoon bestaan.';
+    if (!await bevestig(tekst, 'Bijwerken naar ' + r.nieuwste)) {
+        return;
+    }
+    knop.disabled = true;
+    knop.textContent = '⏳ Bezig met bijwerken…';
+    var uitkomst = await stuur('zelf_bijwerken', {});
+    if (!uitkomst.succes) {
+        await meld('Bijwerken mislukt: ' + (uitkomst.foutmelding || 'onbekende fout'));
+        knop.disabled = false;
+        knop.textContent = '⬆️ Nieuwe versie ' + r.nieuwste + ' beschikbaar (nu ' + r.huidig + ')';
+        return;
+    }
+    await meld('✅ ' + uitkomst.bericht);
+    location.reload();
+}
+zelfControle(false);
+</script>
+
+<?php include MONITOR_MAP . '/terug_naar_boven.php'; ?>
+</body>
+</html>

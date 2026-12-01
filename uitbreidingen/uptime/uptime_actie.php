@@ -1,0 +1,124 @@
+<?php
+// uptime_actie.php
+//
+// Acties van de uptime-pagina (uptime.php), elk als los verzoek met een
+// JSON-antwoord.
+//
+//   controleren      categorie                 - nu een controle doen (alleen die categorie)
+//   instellingen     useragent, traag_sec, bewaar_dagen, drempel, mail, mail_herstel, mail_anderen
+//   site             site_id, actief, trefwoord - controle per site aan/uit en het trefwoord
+//   useragent_test   -                         - alle sites met beide user-agents opvragen en vergelijken
+//   zelf_controle    opnieuw                   - is er een nieuwere versie van deze uitbreiding?
+//   zelf_bijwerken   -                         - deze uitbreiding bijwerken vanaf GitHub
+
+require_once __DIR__ . '/basis.php';
+require_once MONITOR_MAP . '/sessie_start.php';
+if (!isset($_SESSION['ingelogd'])) {
+    http_response_code(403);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['succes' => false, 'foutmelding' => 'Niet ingelogd.']);
+    exit;
+}
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    echo json_encode(['succes' => false, 'foutmelding' => 'Alleen POST.']);
+    exit;
+}
+
+require_once MONITOR_MAP . '/config.php';
+require_once MONITOR_MAP . '/csrf_functies.php';
+require_once MONITOR_MAP . '/instellingen_functies.php';
+require_once __DIR__ . '/uptime_functies.php';
+require_once __DIR__ . '/zelf_bijwerken_functies.php';
+
+if (!csrfTokenGeldig()) {
+    echo json_encode(['succes' => false, 'foutmelding' => 'Ongeldige aanvraag (CSRF-token verlopen). Ververs de pagina.']);
+    exit;
+}
+
+// De sessie is nu niet meer nodig; vrijgeven, zodat andere pagina's van de
+// monitor niet hoeven te wachten zolang een controle loopt.
+session_write_close();
+
+// Een controle of de user-agenttest kan bij trage sites een paar minuten duren.
+@set_time_limit(300);
+@ini_set('memory_limit', '256M');
+
+zorgUptimeTabellen($pdo);
+
+$actie  = (string) ($_POST['actie'] ?? '');
+$siteId = (int) ($_POST['site_id'] ?? 0);
+
+function antwoord(array $gegevens): void
+{
+    echo json_encode($gegevens);
+    exit;
+}
+
+try {
+    switch ($actie) {
+        case 'controleren':
+            $categorie = ($_POST['categorie'] ?? '') === 'anderen' ? 'anderen' : (($_POST['categorie'] ?? '') === 'eigen' ? 'eigen' : null);
+            $r = uptimeVoerControleUit($pdo, $categorie);
+            antwoord(['succes' => $r['ok'], 'bericht' => $r['bericht'], 'foutmelding' => $r['ok'] ? '' : $r['bericht']]);
+
+        case 'instellingen':
+            $getal = function (string $veld, int $min, int $max, int $standaard): string {
+                $w = (int) ($_POST[$veld] ?? $standaard);
+
+                return (string) max($min, min($max, $w));
+            };
+            slaInstellingOp($pdo, 'uptime_useragent', ($_POST['useragent'] ?? '') === 'browser' ? 'browser' : 'eigen');
+            slaInstellingOp($pdo, 'uptime_traag_sec', $getal('traag_sec', 1, 30, 5));
+            slaInstellingOp($pdo, 'uptime_bewaar_dagen', $getal('bewaar_dagen', 30, 730, 365));
+            slaInstellingOp($pdo, 'uptime_drempel', $getal('drempel', 1, 3, 1));
+            foreach (['mail', 'mail_herstel', 'mail_anderen'] as $veld) {
+                slaInstellingOp($pdo, 'uptime_' . $veld, !empty($_POST[$veld]) && $_POST[$veld] !== '0' ? '1' : '0');
+            }
+            antwoord(['succes' => true, 'bericht' => 'Opgeslagen.']);
+
+        case 'site':
+            $stmt = $pdo->prepare("SELECT id FROM sites WHERE id = ?");
+            $stmt->execute([$siteId]);
+            if (!$stmt->fetchColumn()) {
+                antwoord(['succes' => false, 'foutmelding' => 'Onbekende site.']);
+            }
+            $actief    = isset($_POST['actief']) ? ($_POST['actief'] === '1') : null;
+            $trefwoord = isset($_POST['trefwoord']) ? (string) $_POST['trefwoord'] : null;
+            uptimeZetSite($pdo, $siteId, $actief, $trefwoord);
+            antwoord(['succes' => true, 'bericht' => 'Opgeslagen.']);
+
+        case 'useragent_test':
+            antwoord(['succes' => true, 'rijen' => array_map(function ($r) {
+                $vertaal = function (array $u): array {
+                    $info = uptimeStatusInfo($u['status']);
+
+                    return [
+                        'tekst'  => $info['icoon'] . ' ' . $info['tekst'],
+                        'klasse' => $info['klasse'],
+                        'detail' => trim(($u['http'] > 0 ? 'HTTP ' . $u['http'] : '')
+                            . ($u['ms'] !== null ? ', ' . number_format($u['ms'], 0, ',', '.') . ' ms' : '')
+                            . ($u['fouttype'] !== UPTIME_FOUT_GEEN ? ' - ' . uptimeFoutTekst($u['fouttype'], $u['http']) : ''), ', '),
+                    ];
+                };
+
+                return ['domein' => $r['domein'], 'eigen' => $vertaal($r['eigen']), 'browser' => $vertaal($r['browser']), 'gelijk' => $r['gelijk']];
+            }, uptimeVergelijkUserAgents($pdo))]);
+
+        case 'zelf_controle':
+            $r = uptimeZelfControle($pdo, !empty($_POST['opnieuw']));
+            antwoord(['succes' => true] + $r);
+
+        case 'zelf_bijwerken':
+            $r = uptimeZelfBijwerken($pdo);
+            antwoord(['succes' => $r['ok'], 'bericht' => $r['bericht'], 'foutmelding' => $r['ok'] ? '' : $r['bericht']]);
+
+        default:
+            antwoord(['succes' => false, 'foutmelding' => 'Onbekende actie.']);
+    }
+} catch (Throwable $e) {
+    antwoord(['succes' => false, 'foutmelding' => 'Fout in de monitor: ' . $e->getMessage()]);
+}

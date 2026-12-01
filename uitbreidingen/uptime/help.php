@@ -1,0 +1,493 @@
+<?php
+// help.php (uitbreiding "Uptime", map uitbreidingen/uptime)
+//
+// Uitleg bij de uitbreiding "Uptime". De vraagtekentjes op uptime.php
+// verwijzen naar de ankers in deze pagina (hulpIcoon() maakt relatieve
+// links naar help.php, dus naar deze pagina in dezelfde map).
+require_once __DIR__ . '/basis.php';
+require_once MONITOR_MAP . '/sessie_start.php';
+if (!isset($_SESSION['ingelogd'])) {
+    header("Location: " . MONITOR_URL . "login.php");
+    exit;
+}
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+require_once MONITOR_MAP . '/config.php';
+require_once MONITOR_MAP . '/instellingen_functies.php';
+?>
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<script>
+// Voorkeur voor licht/donker zo vroeg mogelijk toepassen (vóór de rest van
+// de pagina rendert), zodat er geen flits van het verkeerde thema is.
+(function () {
+    var voorkeur = localStorage.getItem('thema_voorkeur');
+    if (voorkeur === 'licht' || voorkeur === 'donker') {
+        document.documentElement.setAttribute('data-thema', voorkeur);
+    }
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<?php echo uptimeFaviconTags($pdo); ?>
+<title>Help - Uptime</title>
+<style>
+
+body {
+    font-family: Arial, sans-serif;
+    margin: 20px;
+    font-size: 15px;
+    line-height: 1.6;
+}
+
+.help-inhoud {
+    max-width: 900px;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 5px;
+}
+
+h1 {
+    margin: 0 0 5px 0;
+}
+
+.subtitel {
+    color: #555;
+    margin-bottom: 20px;
+}
+
+.hoofdstuk-knoppen {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    margin-bottom: 10px;
+}
+.knop.knop-licht {
+    background: transparent;
+    color: var(--thema-link);
+    border: 1px solid var(--thema-rand);
+    padding: 5px 10px;
+    font-size: 13px;
+    cursor: pointer;
+}
+.knop.knop-licht:hover {
+    background: var(--thema-zebra);
+}
+details.hoofdstuk {
+    border: 1px solid var(--thema-rand);
+    border-radius: 6px;
+    margin-bottom: 8px;
+    overflow: hidden;
+}
+details.hoofdstuk > summary {
+    list-style: none;
+    cursor: pointer;
+    /* Vast blauw (gelijk aan de kopkleur in donkere weergave), ook in lichte
+       weergave - daar is de algemene kopkleur zwart. */
+    background: #2c5f8a;
+    color: #fff;
+    padding: 10px 14px 10px 36px;
+    position: relative;
+    user-select: none;
+}
+details.hoofdstuk > summary::-webkit-details-marker {
+    display: none;
+}
+details.hoofdstuk > summary::before {
+    content: "\25B8";
+    position: absolute;
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    transition: transform 0.15s;
+}
+details.hoofdstuk[open] > summary::before {
+    transform: translateY(-50%) rotate(90deg);
+}
+details.hoofdstuk > summary:hover {
+    filter: brightness(1.1);
+}
+details.hoofdstuk > summary h2 {
+    display: inline;
+    font-size: 17px;
+    margin: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+}
+.hoofdstuk-inhoud {
+    padding: 4px 18px 16px 18px;
+}
+ol.stappenlijst {
+    margin: 8px 0;
+    padding-left: 24px;
+}
+ol.stappenlijst li {
+    margin-bottom: 3px;
+}
+h3 {
+    font-size: 16px;
+    margin: 18px 0 6px 0;
+    color: var(--thema-link);
+}
+
+code {
+    background: #eef1f4;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 14px;
+}
+
+.stap {
+    margin-bottom: 10px;
+    padding: 10px 14px;
+    background: #f9f9f9;
+    border-left: 3px solid #1f6fa8;
+}
+
+.tip {
+    padding: 10px 14px;
+    background: #eef6fb;
+    border: 1px solid #cfe4f0;
+    border-radius: 6px;
+    margin-top: 10px;
+}
+
+.waarschuwing {
+    padding: 10px 14px;
+    background: #fff3cd;
+    border: 1px solid #ffe69c;
+    border-radius: 6px;
+    margin-top: 10px;
+    color: #664d03;
+}
+
+table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 10px 0;
+}
+
+th, td {
+    border: 1px solid var(--thema-rand);
+    padding: 6px 8px;
+    font-size: 14px;
+    text-align: left;
+    vertical-align: top;
+}
+
+th {
+    background: var(--thema-zebra);
+}
+
+.badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: bold;
+    color: white;
+}
+
+.badge-rood   { background: #c0392b; }
+.badge-groen  { background: #2e8b3d; }
+.badge-grijs  { background: #888; }
+.badge-oranje { background: #e67e22; }
+
+.knop {
+    display: inline-block;
+    padding: 8px 14px;
+    background: #333;
+    color: white;
+    text-decoration: none;
+    border-radius: 4px;
+    font-size: 14px;
+}
+
+.knop:hover {
+    background: #555;
+}
+
+</style>
+<?php include MONITOR_MAP . '/responsive_stijlen.php'; ?>
+</head>
+<body>
+
+<header>
+    <div>
+        <h1>❓ Help: Uptime</h1>
+        <div class="subtitel">Bijhouden of de sites bereikbaar zijn (uitbreiding van de monitor).</div>
+    </div>
+    <div style="display: flex; gap: 8px;">
+        <button type="button" class="knop" onclick="history.back()" style="padding: 8px 12px;" title="Eén stap terug">←</button>
+        <a class="knop" href="uptime.php">Naar Uptime</a>
+        <a class="knop" href="<?php echo MONITOR_URL; ?>index.php">Terug naar monitor</a>
+    </div>
+</header>
+
+<div class="help-inhoud">
+
+<div class="hoofdstuk-knoppen">
+    <button type="button" class="knop knop-licht" onclick="zetAlleHoofdstukken(true)">Alles openklappen</button>
+    <button type="button" class="knop knop-licht" onclick="zetAlleHoofdstukken(false)">Alles dichtklappen</button>
+</div>
+
+<details class="hoofdstuk" id="uptime" open>
+    <summary><h2>Wat de uptime-controle doet</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>De monitor controleert elke 5 minuten of de sites bereikbaar zijn. Hij vraagt de homepage op zoals een bezoeker dat doet,
+    en houdt bij of dat lukte, hoe lang het duurde en of er een storing was. Bij een storing kun je een e-mail krijgen, en
+    ook weer als de site online is.</p>
+    <p>Dit staat los van de gewone scan van de monitor. Die controleert eens per dag (of als je erom vraagt) de beveiliging,
+    de versies en het certificaat, en zet in de kolom <strong>Website</strong> of de site op dat moment online was. De uptime-controle
+    kijkt veel vaker, en laat daarom ook korte storingen zien.</p>
+    <p>De knop <strong>⏰ Uptime</strong> staat rechts in de samenvattingsbalk op de monitorpagina, zodra deze uitbreiding in de map
+    <code>uitbreidingen/uptime</code> staat. Op de pagina Uptime zie je:</p>
+    <ul>
+        <li><strong>📊 Overzicht</strong> - per site de stand van nu, de laatste responstijd, en de uptime over 24 uur, 7 dagen,
+        30 dagen en een jaar. Klik op een site voor de details: een grafiek van de responstijd, een balk met de laatste 90 dagen
+        en alle storingen van die site.</li>
+        <li><strong>🔴 Storingen</strong> - alle storingen, de nieuwste bovenaan, met begin, einde, duur en oorzaak.</li>
+    </ul>
+    <p>Met <strong>Nu controleren</strong> doe je meteen een controle van de sites in de gekozen categorie, zonder op de
+    cronjob te wachten.</p>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-meten">
+    <summary><h2>Wat er gemeten wordt</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Bij elke controle vraagt de monitor de homepage van elke site op, met doorverwijzingen gevolgd (bijvoorbeeld van
+    <code>http</code> naar <code>https</code>), en met controle van het beveiligingscertificaat. Hooguit 8 sites tegelijk, zodat
+    sites op dezelfde server niet allemaal in dezelfde seconde een verzoek krijgen. Elke meting krijgt een van deze uitkomsten:</p>
+    <table>
+        <tr><th>Uitkomst</th><th>Betekenis</th><th>Telt als</th></tr>
+        <tr><td>🟢 Online</td><td>De pagina kwam goed binnen.</td><td>bereikbaar</td></tr>
+        <tr><td>🟡 Traag</td><td>De pagina kwam goed binnen, maar het duurde langer dan ingesteld (standaard 5 seconden).</td><td>bereikbaar</td></tr>
+        <tr><td>🔴 Storing</td><td>Geen antwoord, een foutcode, een probleem met het certificaat, of het trefwoord stond niet op de pagina.</td><td>niet bereikbaar</td></tr>
+        <tr><td>⚠️ Geblokkeerd</td><td>Een firewall of beveiligingsdienst hield de monitor tegen (zie <a href="#uptime-geblokkeerd">Geblokkeerd</a>).</td><td>telt niet mee</td></tr>
+        <tr><td>⚪ Onbekend</td><td>De monitor kon zelf het internet niet op (zie hieronder).</td><td>telt niet mee</td></tr>
+    </table>
+    <p>Het <strong>uptime-percentage</strong> is het deel van de metingen waarbij de site bereikbaar was. Geblokkeerd en onbekend
+    tellen niet mee: daarvan weet de monitor niet of de site voor bezoekers werkte. Het percentage wordt naar beneden afgerond, dus
+    er staat nooit 100% als er een storing was. Groen is 99,9% of meer, geel 99% of meer, rood minder dan 99%.</p>
+    <h3>Een probleem bij de monitor zelf</h3>
+    <p>Mislukt bij meer dan de helft van de sites tegelijk de meting, dan kijkt de monitor eerst of hij zelf het internet op kan.
+    Lukt dat niet, dan ligt het probleem bij de server van de monitor en niet bij de sites. Die metingen tellen dan als
+    <em>onbekend</em>, zonder storingen en zonder e-mails.</p>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-storingen">
+    <summary><h2>Wanneer iets een storing is</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Een enkele mislukte meting kan toeval zijn: een seconde haperen van de server of het netwerk. Daarom:</p>
+    <ul>
+        <li>wordt een mislukte meting <strong>binnen dezelfde controle na 20 seconden herhaald</strong>. Pas als die herhaling ook
+        mislukt, telt de meting als storing;</li>
+        <li>kun je bij <a href="#uptime-instellingen">Instellingen</a> kiezen of een storing al na 1 mislukte controle wordt
+        gemeld (standaard), of pas na 2 of 3 controles op rij. Dat laatste geeft minder meldingen bij korte haperingen, maar
+        je hoort het ook 5 of 10 minuten later.</li>
+    </ul>
+    <p>Het begin van een storing is het moment van de eerste mislukte meting. De storing is voorbij bij de eerste meting
+    waarbij de site weer bereikbaar is.</p>
+    <h3>E-mails</h3>
+    <p>Bij een nieuwe storing stuurt de monitor een e-mail naar het adres bij <em>Configuratie &gt; E-mail</em>, en (als dat aan
+    staat) nog een als de site weer online is, met hoe lang de storing duurde. Gaan er bij één controle meer sites tegelijk mis,
+    dan komen die samen in één e-mail. Tijdens een storing komen er geen herhaalde e-mails. Voor websites van anderen worden
+    standaard geen e-mails verstuurd; dat kun je aanzetten.</p>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-geblokkeerd">
+    <summary><h2>Geblokkeerd</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Sommige sites hebben een firewall of een beveiligingsdienst die verzoeken van servers tegenhoudt, of eerst een
+    controlepagina toont ("bent u een mens?"). De monitor krijgt dan niet de site zelf te zien. Dat heet <strong>Geblokkeerd</strong>:
+    het is geen storing (bezoekers kunnen de site meestal gewoon bekijken), maar de monitor kan de site zo ook niet controleren.</p>
+    <p>De oplossing is de monitor op de uitzonderingslijst van die site te zetten: het IP-adres van de server waarop de monitor
+    draait. In Admin Tools staat die lijst bij <em>Nooit deze IP-adressen blokkeren</em>. Bij een beveiligingsdienst of een firewall
+    van de hostingpartij gaat dat in het beheer daarvan, of via de hostingpartij.</p>
+    <div class="tip">Twijfel je of de naam waarmee de monitor zich meldt een rol speelt, gebruik dan de vergelijking bij
+    <a href="#uptime-useragent">Hoe de monitor zich voorstelt</a>.</div>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-kolom">
+    <summary><h2>De kolom Website op de monitorpagina</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Met deze uitbreiding staat in de kolom <strong>Website</strong> op de monitorpagina, onder <em>Online/Offline</em> van de
+    dagelijkse controle, een extra regel:</p>
+    <ul>
+        <li><strong>● 99,98% · 30 d</strong> - het bolletje is de uitkomst van de laatste uptime-meting (groen, geel of rood), het
+        percentage de uptime over de laatste 30 dagen. Ga er met de muis op staan voor de details, of klik voor de pagina van die site.</li>
+        <li><strong>⚪ geen recente meting</strong> - er is al meer dan een kwartier niet gemeten. Meestal draait de cronjob dan niet
+        (meer). Zo zie je nooit een groen bolletje dat eigenlijk verouderd is.</li>
+        <li><strong>⏱️ nog geen meting</strong> - de site is nog niet gecontroleerd.</li>
+    </ul>
+    <p>Staat de controle voor een site uit, dan staat er niets extra's.</p>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-per-site">
+    <summary><h2>Per site: controle aan of uit</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Elke site wordt standaard gecontroleerd, ook sites die er later bij komen. In het overzicht (kolom <em>Controle</em>) of op
+    de pagina van een site kun je de controle uitzetten, bijvoorbeeld tijdens groot onderhoud of voor een site die bewust offline is.
+    Een lopende storing wordt dan afgesloten; de metingen tot dan toe blijven bewaard.</p>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-trefwoord">
+    <summary><h2>Trefwoord</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Soms geeft een site wel een pagina terug met de code "in orde", terwijl er een foutmelding op staat in plaats van de site,
+    of een lege pagina. Met een <strong>trefwoord</strong> vang je dat op: de meting telt dan alleen als bereikbaar als het trefwoord
+    op de homepage staat. Kies een woord of korte zin die altijd op de homepage staat, bijvoorbeeld een stuk tekst uit de voettekst.
+    Hoofd- en kleine letters maken niet uit.</p>
+    <p>Je stelt het trefwoord in op de pagina van de site. In het overzicht staat dan een 🔎 achter de naam.</p>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-instellingen">
+    <summary><h2>Instellingen</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Via <strong>⚙️ Instellingen</strong> op de pagina Uptime:</p>
+    <ul>
+        <li><strong>Hoe stelt de monitor zich voor?</strong> - zie <a href="#uptime-useragent">Hoe de monitor zich voorstelt</a>.</li>
+        <li><strong>Traag</strong> - na hoeveel seconden een antwoord als traag telt (1 tot 30, standaard 5). Traag telt niet als storing.</li>
+        <li><strong>Een storing melden na</strong> - 1, 2 of 3 mislukte controles op rij (zie <a href="#uptime-storingen">Wanneer iets een storing is</a>).</li>
+        <li><strong>Losse metingen bewaren</strong> - zie <a href="#uptime-bewaren">Bewaren</a>.</li>
+        <li><strong>E-mails</strong> - bij een storing, bij herstel, en of dat ook geldt voor websites van anderen.</li>
+    </ul>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-useragent">
+    <summary><h2>Hoe de monitor zich voorstelt</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Bij elk verzoek meldt de monitor met welk programma hij komt: de <em>user-agent</em>. Je kunt kiezen uit twee:</p>
+    <ul>
+        <li><strong>Eigen, herkenbare naam</strong> (aanbevolen) - de monitor zegt eerlijk dat hij een monitor is. Voordelen:
+            <ul>
+                <li>de controles zijn in de logboeken van de site (en van bijvoorbeeld Admin Tools) direct te herkennen;</li>
+                <li>de bezoekersstatistieken op de server tellen ze als robot en niet als bezoeker. Met een controle elke 5 minuten
+                scheelt dat zo'n 8.600 "bezoeken" per maand per site, wat bij een kleine site de echte bezoekers overschaduwt;</li>
+                <li>sommige beveiligingsdiensten wantrouwen juist een verzoek dat zich als browser voordoet, maar technisch duidelijk
+                geen browser is. Dat geldt nog sterker als de genoemde browserversie al jaren oud is.</li>
+            </ul>
+        </li>
+        <li><strong>Als browser</strong> - dezelfde naam als de dagelijkse controle van de monitor. Dat kan helpen bij een site die
+        alleen browsers toelaat.</li>
+    </ul>
+    <p>Met <strong>🧪 Beide vergelijken op alle sites</strong> vraagt de monitor elke site één keer op met beide namen en zet hij de
+    uitkomsten naast elkaar. Er wordt niets opgeslagen. Is de uitkomst overal gelijk, dan kun je de eigen naam gebruiken. Verschilt
+    hij bij een site, dan weet je precies waar je de monitor op de uitzonderingslijst moet zetten.</p>
+    <p>Statistieken die in de pagina zelf met JavaScript worden bijgehouden, zien de controles hoe dan ook niet: de monitor voert geen JavaScript uit.</p>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-cron">
+    <summary><h2>De cronjob</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>De controle elke 5 minuten loopt via een eigen cronjob, naast de gewone cronjob van de monitor. Gebruik dezelfde geheime
+    cron-code als bij de gewone cronjob (zie <em>Configuratie</em> van de monitor). Bij voorkeur via PHP op de commandoregel:</p>
+    <div class="stap"><code>php /pad/naar/monitor/uitbreidingen/uptime/cron_uptime.php --cron_code=JOUWCODE</code></div>
+    <p>of, als dat bij je hostingpartij niet kan, via een URL:</p>
+    <div class="stap"><code>https://adres-van-de-monitor/uitbreidingen/uptime/cron_uptime.php?cron_code=JOUWCODE</code></div>
+    <p>Met als schema <code>*/5 * * * *</code> (elke 5 minuten). Het juiste pad staat onder Instellingen op de pagina Uptime.</p>
+    <ul>
+        <li>Een controle duurt meestal een paar seconden. Antwoordt een site niet goed, dan komt daar de herhaling na 20 seconden bij.</li>
+        <li>Er lopen nooit twee controles tegelijk. Loopt er nog een, dan doet de volgende niets.</li>
+        <li>Draait de cronjob niet, dan staat er een waarschuwing op de pagina Uptime en staat er in de kolom Website
+        <em>geen recente meting</em>.</li>
+        <li>Een keer per 5 minuten is ruim genoeg voor een betrouwbaar beeld: zo'n 8.600 metingen per site per maand. Vaker levert
+        weinig extra op en geeft de sites meer verzoeken. Met 12 verzoeken per uur ziet een site de monitor als een rustige bezoeker,
+        ruim onder de grens waarop beveiliging ingrijpt.</li>
+    </ul>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-bewaren">
+    <summary><h2>Bewaren</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Elke meting is een kleine rij in de database van de monitor. Bij een controle elke 5 minuten zijn dat 288 rijen per site per dag.
+    Een indruk van de ruimte die dat inneemt:</p>
+    <table>
+        <tr><th>Aantal sites</th><th>Metingen per jaar</th><th>Ongeveer</th></tr>
+        <tr><td>10</td><td>ruim 1 miljoen</td><td>55 - 75 MB</td></tr>
+        <tr><td>30</td><td>ruim 3 miljoen</td><td>160 - 220 MB</td></tr>
+        <tr><td>50</td><td>ruim 5 miljoen</td><td>265 - 370 MB</td></tr>
+    </table>
+    <p>Standaard blijven de losse metingen een jaar bewaard (in te stellen van 30 tot 730 dagen). Eens per dag ruimt de monitor
+    oudere metingen op. Wat <strong>altijd</strong> bewaard blijft, ook na de bewaartermijn:</p>
+    <ul>
+        <li>de <strong>dagtotalen</strong>: per site per dag het aantal metingen, storingen en de gemiddelde responstijd. Daaruit komen
+        de percentages over langere tijd;</li>
+        <li>alle <strong>storingen</strong> met begin, einde en oorzaak.</li>
+    </ul>
+    <p>Wordt een site uit de monitor verwijderd, dan ruimt de uitbreiding binnen een dag ook de uptime-gegevens van die site op.</p>
+    <div class="tip">Let op de maximale grootte van de database bij je hostingpakket, en op de grootte van de back-ups van de monitor
+    (bijvoorbeeld met Akeeba Backup): die worden evenveel groter.</div>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-zelf">
+    <summary><h2>Deze uitbreiding bijwerken</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Rechtsboven op de pagina Uptime staat de versie van de uitbreiding. De monitor kijkt hooguit eens per 6 uur of er een
+    nieuwere versie is. Is die er, dan wordt de versie een knop <strong>⬆️ Nieuwe versie … beschikbaar</strong>. Na een klik zie je
+    wat er nieuw is, en na akkoord werkt de monitor de uitbreiding meteen bij:</p>
+    <ul>
+        <li>de nieuwe versie wordt gedownload en gecontroleerd op de controlesom die bij de release hoort;</li>
+        <li>de huidige versie wordt eerst bewaard als <code>uitbreidingen/uptime-vorige-versie.zip</code>;</li>
+        <li>daarna worden de nieuwe bestanden over de oude heen gezet. Instellingen, metingen en storingen staan in de database
+        en blijven gewoon bestaan.</li>
+    </ul>
+    <p>Gaat er iets mis, dan is er niets veranderd, of zet je de vorige versie terug door
+    <code>uptime-vorige-versie.zip</code> uit te pakken in de hoofdmap van de monitor. Mag de monitor op de server zijn eigen
+    bestanden niet wijzigen, dan zegt de melding dat; pak dan de nieuwe <code>uitbreiding-uptime.zip</code> zelf uit en upload die
+    via FTP.</p>
+    <h3>Verwijderen</h3>
+    <p>Haal de map <code>uitbreidingen/uptime</code> weg (en de cronjob). De knop en de extra regel in de kolom Website verdwijnen
+    dan vanzelf. De tabellen in de database (die met <code>uptime_</code> beginnen) blijven staan; die kun je zo nodig zelf verwijderen.</p>
+    </div>
+</details>
+
+</div>
+
+<script>
+// Hoofdstukken als uitklapbare blokken (accordion). Een link naar een anker
+// (bijv. help.php#admin-tools, of een "?"-icoontje elders in de monitor)
+// klapt het hoofdstuk waar dat anker in staat automatisch open en scrolt
+// ernaartoe - ook als het anker een kopje binnen een hoofdstuk is.
+function zetAlleHoofdstukken(open) {
+    document.querySelectorAll('details.hoofdstuk').forEach(function (d) { d.open = open; });
+}
+function openAnker() {
+    var id = decodeURIComponent(location.hash.replace(/^#/, ''));
+    if (!id) {
+        return;
+    }
+    var doel = document.getElementById(id);
+    if (!doel) {
+        return;
+    }
+    var hoofdstuk = doel.closest('details.hoofdstuk');
+    if (hoofdstuk) {
+        hoofdstuk.open = true;
+    }
+    doel.scrollIntoView({ block: 'start' });
+}
+window.addEventListener('hashchange', openAnker);
+document.addEventListener('DOMContentLoaded', openAnker);
+</script>
+
+<?php include MONITOR_MAP . '/terug_naar_boven.php'; ?>
+</body>
+</html>
