@@ -35,7 +35,7 @@ require_once dirname(__DIR__, 2) . '/instellingen_functies.php';
 require_once __DIR__ . '/uitbreiding_versie.php';
 
 // Schema van de eigen tabellen. Ophogen bij elke wijziging in zorgUptimeTabellen().
-const UPTIME_SCHEMA_VERSIE = 2;
+const UPTIME_SCHEMA_VERSIE = 3;
 
 // De uitkomst van één meting.
 const UPTIME_OK          = 1;
@@ -150,9 +150,16 @@ function zorgUptimeTabellen(PDO $pdo): void
             `storing_sinds` datetime DEFAULT NULL,
             `open_storing_id` int(11) DEFAULT NULL,
             `eerste_meting` datetime DEFAULT NULL,
+            `pauze_tot` datetime DEFAULT NULL,
             PRIMARY KEY (`site_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
     ");
+
+    // Schema 3: per site tot wanneer de meting gepauzeerd is (de knop ⏸).
+    $kolommen = $pdo->query("SHOW COLUMNS FROM `uptime_sites`")->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array('pauze_tot', $kolommen, true)) {
+        $pdo->exec("ALTER TABLE `uptime_sites` ADD COLUMN `pauze_tot` datetime DEFAULT NULL");
+    }
 
     // Schema 2: per site het moment van de eerste meting, zodat een
     // percentage pas verschijnt als de hele periode gemeten is. Bij een
@@ -252,15 +259,16 @@ function uptimeFoutTekst(int $fouttype, int $http = 0): string
 }
 
 /**
- * Alle sites die gecontroleerd worden (of, met $ookUit, ook die waar de
- * controle uit staat), met de uptime-gegevens erbij.
+ * Alle sites die nu gemeten worden (of, met $ookUit, ook de gepauzeerde en
+ * gestopte), met de uptime-gegevens erbij. Een pauze die voorbij is, telt
+ * weer als meten.
  */
 function uptimeHaalSites(PDO $pdo, ?string $categorie = null, bool $ookUit = false): array
 {
     $sql = "SELECT s.id, s.domein, s.url_subpad, s.categorie,
                    COALESCE(u.actief, 1) AS uptime_actief, COALESCE(u.trefwoord, '') AS trefwoord,
                    u.status, u.status_sinds, u.laatste_meting, u.laatste_http, u.laatste_ms, u.laatste_fouttype,
-                   u.fout_teller, u.storing_sinds, u.open_storing_id, u.eerste_meting
+                   u.fout_teller, u.storing_sinds, u.open_storing_id, u.eerste_meting, u.pauze_tot
             FROM sites s
             LEFT JOIN uptime_sites u ON u.site_id = s.id";
     $voorwaarden = [];
@@ -271,6 +279,8 @@ function uptimeHaalSites(PDO $pdo, ?string $categorie = null, bool $ookUit = fal
     }
     if (!$ookUit) {
         $voorwaarden[] = 'COALESCE(u.actief, 1) = 1';
+        $voorwaarden[] = '(u.pauze_tot IS NULL OR u.pauze_tot <= ?)';
+        $param[] = date('Y-m-d H:i:s');
     }
     if ($voorwaarden) {
         $sql .= ' WHERE ' . implode(' AND ', $voorwaarden);
@@ -285,6 +295,31 @@ function uptimeHaalSites(PDO $pdo, ?string $categorie = null, bool $ookUit = fal
     }
 
     return $sites;
+}
+
+/**
+ * De stand van de meting van een site, zoals de knoppen in de kolom Actie
+ * die zetten: 'meet' (▶), 'pauze' (⏸, tot pauze_tot; daarna vanzelf weer
+ * 'meet') of 'stop' (⏹, tot je zelf weer op ▶ drukt).
+ */
+function uptimeSiteStand(array $site): string
+{
+    if ((int) ($site['uptime_actief'] ?? 1) !== 1) {
+        return 'stop';
+    }
+    if (!empty($site['pauze_tot']) && strtotime($site['pauze_tot']) > time()) {
+        return 'pauze';
+    }
+
+    return 'meet';
+}
+
+/** "tot 21:00" vandaag, of "tot 05-12 21:00" op een andere dag. */
+function uptimePauzeTotTekst(string $pauzeTot): string
+{
+    $t = strtotime($pauzeTot);
+
+    return 'tot ' . (date('Y-m-d', $t) === date('Y-m-d') ? date('H:i', $t) : date('d-m H:i', $t));
 }
 
 /** Vaste sleutel voor een curl-verzoek (een object sinds PHP 8, een resource daarvoor). */
@@ -488,9 +523,9 @@ function uptimeSlotNaam(PDO $pdo): string
 /**
  * Eén volledige controle: meten, herhalen, storingen bijhouden, e-mailen,
  * dagtotalen bijwerken en (eens per dag) oude metingen opruimen.
- * Met $categorie alleen de sites van die categorie (knop op de pagina).
+ * Met $alleenSiteId alleen die ene site (de knop ▶ meet meteen één keer).
  */
-function uptimeVoerControleUit(PDO $pdo, ?string $categorie = null): array
+function uptimeVoerControleUit(PDO $pdo, ?string $categorie = null, ?int $alleenSiteId = null): array
 {
     zorgUptimeTabellen($pdo);
 
@@ -503,18 +538,21 @@ function uptimeVoerControleUit(PDO $pdo, ?string $categorie = null): array
     }
 
     try {
-        return uptimeVoerControleUitBinnenSlot($pdo, $categorie);
+        return uptimeVoerControleUitBinnenSlot($pdo, $categorie, $alleenSiteId);
     } finally {
         $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$slot]);
     }
 }
 
-function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie): array
+function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie, ?int $alleenSiteId = null): array
 {
     $inst      = uptimeInstellingen($pdo);
     $userAgent = uptimeUserAgent($inst['useragent']);
     $traagMs   = $inst['traag_sec'] * 1000;
     $sites     = uptimeHaalSites($pdo, $categorie);
+    if ($alleenSiteId !== null) {
+        $sites = array_intersect_key($sites, [$alleenSiteId => true]);
+    }
 
     if (!$sites) {
         return ['ok' => true, 'bericht' => 'Er zijn geen sites om te controleren.', 'gemeten' => 0, 'storingen' => [], 'herstellingen' => []];
@@ -569,6 +607,9 @@ function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie): array
         ];
         if (empty($site['eerste_meting'])) {
             $velden['eerste_meting'] = $tijdTekst;
+        }
+        if (!empty($site['pauze_tot'])) {
+            $velden['pauze_tot'] = null; // de pauze is voorbij
         }
         $velden['status'] = $u['status'];
         if ($vorigeStatus !== $u['status']) {
@@ -648,7 +689,7 @@ function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie): array
         . ($monitorProbleem ? '. De monitor kon zelf het internet niet op; de mislukte metingen tellen als onbekend' : '')
         . '.';
 
-    if ($categorie === null) {
+    if ($categorie === null && $alleenSiteId === null) {
         // Alleen een volledige controle telt voor "laatste controle"
         // (de waarschuwing als de cronjob niet meer draait).
         slaInstellingOp($pdo, 'uptime_laatste_run', $tijdTekst);
@@ -695,28 +736,49 @@ function uptimeSluitStoring(PDO $pdo, int $storingId, string $einde): ?array
 }
 
 /**
- * Zet de controle voor één site aan of uit, en/of wijzigt het trefwoord.
- * Gaat de controle uit, dan wordt een lopende storing afgesloten.
+ * Wijzigt het trefwoord van één site. (Voor de stand van de meting: zie
+ * uptimeZetStand(); $actief bestaat nog voor oudere aanroepen.)
  */
 function uptimeZetSite(PDO $pdo, int $siteId, ?bool $actief, ?string $trefwoord): void
 {
     zorgUptimeTabellen($pdo);
     $pdo->prepare("INSERT IGNORE INTO uptime_sites (site_id) VALUES (?)")->execute([$siteId]);
-    $velden = [];
     if ($trefwoord !== null) {
-        $velden['trefwoord'] = mb_substr(trim($trefwoord), 0, 255);
+        uptimeWerkSiteBij($pdo, $siteId, ['trefwoord' => mb_substr(trim($trefwoord), 0, 255)]);
     }
     if ($actief !== null) {
-        $velden['actief'] = $actief ? 1 : 0;
-        if (!$actief) {
-            $stmt = $pdo->prepare("SELECT open_storing_id FROM uptime_sites WHERE site_id = ?");
-            $stmt->execute([$siteId]);
-            $openId = (int) $stmt->fetchColumn();
-            if ($openId > 0) {
-                uptimeSluitStoring($pdo, $openId, date('Y-m-d H:i:s'));
-            }
-            $velden += ['status' => 0, 'status_sinds' => null, 'fout_teller' => 0, 'storing_sinds' => null, 'open_storing_id' => null];
-        }
+        uptimeZetStand($pdo, $siteId, $actief ? 'meet' : 'stop');
+    }
+}
+
+/**
+ * Zet de meting van één site op 'meet' (▶), 'pauze' (⏸, voor $uren uur;
+ * daarna vanzelf weer meten) of 'stop' (⏹, tot je zelf weer op ▶ drukt).
+ * Bij pauze en stop wordt een lopende storing afgesloten, zonder e-mail;
+ * de historie blijft bewaard.
+ */
+function uptimeZetStand(PDO $pdo, int $siteId, string $stand, int $uren = 0): void
+{
+    zorgUptimeTabellen($pdo);
+    $pdo->prepare("INSERT IGNORE INTO uptime_sites (site_id) VALUES (?)")->execute([$siteId]);
+
+    if ($stand === 'meet') {
+        uptimeWerkSiteBij($pdo, $siteId, ['actief' => 1, 'pauze_tot' => null]);
+
+        return;
+    }
+
+    $stmt = $pdo->prepare("SELECT open_storing_id FROM uptime_sites WHERE site_id = ?");
+    $stmt->execute([$siteId]);
+    $openId = (int) $stmt->fetchColumn();
+    if ($openId > 0) {
+        uptimeSluitStoring($pdo, $openId, date('Y-m-d H:i:s'));
+    }
+    $velden = ['status' => 0, 'status_sinds' => null, 'fout_teller' => 0, 'storing_sinds' => null, 'open_storing_id' => null];
+    if ($stand === 'pauze') {
+        $velden += ['actief' => 1, 'pauze_tot' => date('Y-m-d H:i:s', time() + max(1, $uren) * 3600)];
+    } else {
+        $velden += ['actief' => 0, 'pauze_tot' => null];
     }
     uptimeWerkSiteBij($pdo, $siteId, $velden);
 }

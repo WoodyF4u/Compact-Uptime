@@ -76,6 +76,38 @@ function msTekst($ms): string
 }
 
 /**
+ * De knoppen van de kolom Actie, zoals op een recorder: alleen de knoppen
+ * die in de huidige stand iets doen, elk op een vaste plek (een lege plek
+ * waar een knop ontbreekt, zodat ↺ altijd rechts staat).
+ *   meet:   ⏸ ⏹ ↺      gepauzeerd: ▶ ⏹ ↺      gestopt: ▶ · ↺
+ */
+function actieKnoppen(array $site, int $id): string
+{
+    $stand  = uptimeSiteStand($site);
+    $domein = h(json_encode($site['domein']));
+    $knop = function (string $soort, string $titel, string $onclick) {
+        $inhoud = $soort === 'reset' ? '<span class="sym sym-reset">↺</span>' : '<span class="sym sym-' . $soort . '"></span>';
+
+        return '<button type="button" class="knop knop-symbool" onclick="' . $onclick . '" title="' . h($titel) . '" aria-label="' . h($titel) . '">' . $inhoud . '</button>';
+    };
+    $html = '<span class="actie-knoppen">';
+    if ($stand !== 'meet') {
+        $html .= $knop('play', 'Start: de meting (weer) aanzetten en meteen één keer meten', "zetStand(this, $id, $domein, 'meet')");
+    }
+    if ($stand === 'meet') {
+        $html .= $knop('pauze', 'Pauze: tijdelijk niet meten (1 uur tot 3 dagen); daarna gaat de meting vanzelf verder', "zetStand(this, $id, $domein, 'pauze')");
+    }
+    if ($stand !== 'stop') {
+        $html .= $knop('stop', 'Stop: niet meer meten, tot je zelf weer op start drukt', "zetStand(this, $id, $domein, 'stop')");
+    } else {
+        $html .= '<span class="knop-symbool-leeg"></span>';
+    }
+    $html .= $knop('reset', 'Reset: alle metingen, percentages en storingen van deze site wissen', "wisHistorie(this, $id, $domein)");
+
+    return $html . '</span>';
+}
+
+/**
  * Een percentage, of een streepje zolang de site nog niet de hele periode
  * gemeten is (bijvoorbeeld "7 dagen" pas na 7 dagen).
  */
@@ -91,8 +123,12 @@ function pctCel(?float $pct, ?string $eersteMeting, int $dagen): string
 /** Het bolletje met de huidige stand van een site. */
 function nuCel(array $site, bool $verouderd): string
 {
-    if ((int) $site['uptime_actief'] !== 1) {
-        return '<span class="klein">Controle uit</span>';
+    $stand = uptimeSiteStand($site);
+    if ($stand === 'stop') {
+        return '<span class="klein"><span class="sym sym-stop"></span> Gestopt</span>';
+    }
+    if ($stand === 'pauze') {
+        return '<span class="klein"><span class="sym sym-pauze"></span> Gepauzeerd ' . h(uptimePauzeTotTekst($site['pauze_tot'])) . '</span>';
     }
     if (empty($site['laatste_meting'])) {
         return '<span class="klein">⚪ Nog niet gemeten</span>';
@@ -136,14 +172,14 @@ $sites = uptimeHaalSites($pdo, $categorie, true);
 $tot7   = uptimeTotalenPerSite($pdo, 7);
 $tot30  = uptimeTotalenPerSite($pdo, 30);
 $tot365 = uptimeTotalenPerSite($pdo, 365);
-$aantalActief      = count(array_filter($sites, function ($s) { return (int) $s['uptime_actief'] === 1; }));
-$aantalGeblokkeerd = count(array_filter($sites, function ($s) { return (int) $s['uptime_actief'] === 1 && (int) $s['status'] === UPTIME_GEBLOKKEERD; }));
-$aantalStoring     = count(array_filter($sites, function ($s) { return (int) $s['uptime_actief'] === 1 && (int) $s['status'] === UPTIME_STORING; }));
+$aantalActief      = count(array_filter($sites, function ($s) { return uptimeSiteStand($s) === 'meet'; }));
+$aantalGeblokkeerd = count(array_filter($sites, function ($s) { return uptimeSiteStand($s) === 'meet' && (int) $s['status'] === UPTIME_GEBLOKKEERD; }));
+$aantalStoring     = count(array_filter($sites, function ($s) { return uptimeSiteStand($s) === 'meet' && (int) $s['status'] === UPTIME_STORING; }));
 
 // "Laatste controle" voor de gekozen categorie: alleen de sites van die
 // categorie tellen mee (eigen websites of websites van anderen).
 $gemetenSites = array_filter($sites, function ($s) {
-    return (int) $s['uptime_actief'] === 1 && !empty($s['laatste_meting']);
+    return uptimeSiteStand($s) === 'meet' && !empty($s['laatste_meting']);
 });
 $laatsteControleTekst = '';
 if ($gemetenSites) {
@@ -174,7 +210,7 @@ if ($gemetenSites) {
 if ($detail === null) {
     $tot24 = [];
     foreach ($sites as $id => $s) {
-        $tot24[$id] = (int) $s['uptime_actief'] === 1 ? uptimeTotaal24Uur($pdo, $id) : null;
+        $tot24[$id] = !empty($s['eerste_meting']) ? uptimeTotaal24Uur($pdo, $id) : null;
     }
     $stmt = $pdo->prepare("
         SELECT st.*, s.domein FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
@@ -592,15 +628,90 @@ td.getal, th.getal {
     white-space: nowrap;
 }
 
-/* Duidelijk los van de getallen ervoor (het aantal storingen). */
-td.controle, th.controle {
+/* De kolom Actie: duidelijk los van het aantal storingen ervoor. */
+td.actie, th.actie {
     padding-left: 28px;
     white-space: nowrap;
 }
 
-td.actie, th.actie {
-    padding-left: 16px;
-    white-space: nowrap;
+tr.gedimd td.actie {
+    opacity: 1;
+}
+
+.actie-knoppen {
+    display: inline-flex;
+    gap: 4px;
+}
+
+/* Knoppen met alleen een symbool, zoals op een recorder. De vormen zijn
+   met CSS getekend: tekens als ⏸ en ⏹ verschillen te veel per lettertype. */
+.knop.knop-symbool {
+    width: 30px;
+    height: 26px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.knop-symbool-leeg {
+    display: inline-block;
+    width: 30px;
+}
+
+.sym {
+    display: inline-block;
+    vertical-align: middle;
+}
+
+.sym-play {
+    width: 0;
+    height: 0;
+    border-top: 6px solid transparent;
+    border-bottom: 6px solid transparent;
+    border-left: 10px solid currentColor;
+    margin-left: 2px;
+}
+
+.sym-pauze {
+    width: 10px;
+    height: 11px;
+    border-left: 3.5px solid currentColor;
+    border-right: 3.5px solid currentColor;
+    box-sizing: border-box;
+}
+
+.sym-stop {
+    width: 10px;
+    height: 10px;
+    background: currentColor;
+    border-radius: 1px;
+}
+
+.sym-reset {
+    font-size: 16px;
+    line-height: 1;
+    font-weight: bold;
+}
+
+/* In gewone tekst (kolom Nu) iets kleiner. */
+.klein .sym-pauze {
+    width: 8px;
+    height: 9px;
+    border-left-width: 3px;
+    border-right-width: 3px;
+}
+
+.klein .sym-stop {
+    width: 8px;
+    height: 8px;
+}
+
+.pauze-keuzes {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 14px;
 }
 
 /* Bevestigen van iets wat niet terug te draaien is: rood. */
@@ -974,11 +1085,10 @@ input[type="text"] {
     <th class="getal">30 dagen</th>
     <th class="getal">1 jaar</th>
     <th class="getal">Storingen<br><span style="font-weight: normal;">30 dagen</span></th>
-    <th class="controle">Controle<?php echo hulpIcoon('uptime-per-site', 'Per site de controle aan- of uitzetten, bijvoorbeeld tijdens groot onderhoud. Met de controle uit wordt een lopende storing afgesloten.'); ?></th>
-    <th class="actie">Actie<?php echo hulpIcoon('uptime-opnieuw', 'Opnieuw beginnen wist alle metingen, percentages en storingen van die site, bijvoorbeeld na een verhuizing naar een andere hostingpartij. De telling begint daarna opnieuw.'); ?></th>
+    <th class="actie">Actie<?php echo hulpIcoon('uptime-actie', 'De knoppen zoals op een recorder. ▶ Start: de meting (weer) aanzetten en meteen één keer meten. ❚❚ Pauze: tijdelijk niet meten, 1 uur tot 3 dagen; daarna gaat de meting vanzelf verder. ■ Stop: niet meer meten, tot je zelf weer op start drukt. ↺ Reset: alle metingen, percentages en storingen van de site wissen. Bij pauze en stop blijft de historie bewaard en worden er geen e-mails verstuurd.'); ?></th>
 </tr>
 <?php foreach ($sites as $id => $s): ?>
-<?php $aan = (int) $s['uptime_actief'] === 1; ?>
+<?php $aan = uptimeSiteStand($s) === 'meet'; ?>
 <tr class="<?php echo $aan ? '' : 'gedimd'; ?>">
     <td data-label="Website"><a href="<?php echo uptimePaginaUrl(['site_id' => $id, 'tab' => null]); ?>"><?php echo h($s['domein']); ?></a><?php echo $s['trefwoord'] !== '' ? ' <span class="klein" title="Er wordt gecontroleerd of dit trefwoord op de pagina staat">🔎</span>' : ''; ?></td>
     <td data-label="Nu"><?php echo nuCel($s, $verouderd); ?></td>
@@ -988,8 +1098,7 @@ input[type="text"] {
     <td data-label="30 dagen" class="getal"><?php echo pctCel($tot30[$id]['pct'] ?? null, $s['eerste_meting'], 30); ?></td>
     <td data-label="1 jaar" class="getal"><?php echo pctCel($tot365[$id]['pct'] ?? null, $s['eerste_meting'], 365); ?></td>
     <td data-label="Storingen (30 d)" class="getal"><?php $n = (int) ($tot30[$id]['storingen'] ?? 0); echo $n > 0 ? '<span class="rood">' . $n . '</span>' : '<span class="klein">0</span>'; ?></td>
-    <td data-label="Controle" class="controle"><label style="font-weight: normal; display: inline;"><input type="checkbox" <?php echo $aan ? 'checked' : ''; ?> onchange="zetControle(this, <?php echo $id; ?>)"> aan</label></td>
-    <td data-label="Actie" class="actie"><button type="button" class="knop knop-klein" onclick="wisHistorie(this, <?php echo $id; ?>, <?php echo h(json_encode($s['domein'])); ?>)" title="Alle metingen, percentages en storingen van deze site wissen en opnieuw beginnen">↺ Opnieuw beginnen</button></td>
+    <td data-label="Actie" class="actie"><?php echo actieKnoppen($s, $id); ?></td>
 </tr>
 <?php endforeach; ?>
 </table>
@@ -1024,7 +1133,7 @@ input[type="text"] {
 
 <?php elseif ($detail !== null): ?>
 <?php
-$aan  = (int) $detail['uptime_actief'] === 1;
+$aan  = uptimeSiteStand($detail) === 'meet';
 $id   = $detailId;
 $gem  = $tot30[$id]['gem_ms'] ?? null;
 ?>
@@ -1039,20 +1148,16 @@ $gem  = $tot30[$id]['gem_ms'] ?? null;
 
 <div class="paneel">
     <div class="regel">
-        <input type="checkbox" id="site-actief" <?php echo $aan ? 'checked' : ''; ?> onchange="zetControle(this, <?php echo $id; ?>)">
-        <label for="site-actief">De uptime van deze site <strong>controleren</strong></label>
-        <?php echo hulpIcoon('uptime-per-site', 'Per site de controle aan- of uitzetten, bijvoorbeeld tijdens groot onderhoud. Met de controle uit wordt een lopende storing afgesloten.'); ?>
+        <label><strong>Meting:</strong></label>
+        <?php echo actieKnoppen($detail, $id); ?>
+        <span class="klein"><?php echo ['meet' => 'loopt', 'pauze' => 'gepauzeerd ' . h(uptimePauzeTotTekst((string) $detail['pauze_tot'])), 'stop' => 'gestopt'][uptimeSiteStand($detail)]; ?></span>
+        <?php echo hulpIcoon('uptime-actie', 'Start, pauze, stop en reset, net als in de kolom Actie van het overzicht. Ga met de muis op een knop staan voor wat hij doet.'); ?>
     </div>
     <div class="regel">
         <label for="site-trefwoord"><strong>Trefwoord</strong> dat altijd op de homepage staat (leeg = niet controleren):</label>
         <input type="text" id="site-trefwoord" maxlength="255" value="<?php echo h($detail['trefwoord']); ?>">
         <button type="button" class="knop opslaan knop-klein" onclick="slaTrefwoordOp(<?php echo $id; ?>)">Opslaan</button>
         <?php echo hulpIcoon('uptime-trefwoord', 'Met een trefwoord telt een pagina pas als online als dat woord erop staat. Zo valt ook een foutpagina op die toch de code 200 (in orde) teruggeeft.'); ?>
-    </div>
-    <div class="regel">
-        <button type="button" class="knop knop-klein" onclick="wisHistorie(this, <?php echo $id; ?>, <?php echo h(json_encode($detail['domein'])); ?>)">↺ Opnieuw beginnen</button>
-        <span class="klein">Wist alle metingen, percentages en storingen van deze site, bijvoorbeeld na een verhuizing naar een andere hostingpartij.</span>
-        <?php echo hulpIcoon('uptime-opnieuw', 'Opnieuw beginnen wist alle metingen, percentages en storingen van deze site. De telling begint daarna opnieuw.'); ?>
     </div>
     <div class="klein">Gecontroleerd adres: <?php echo h(bepaalSiteUrl($detail)); ?></div>
 </div>
@@ -1103,6 +1208,21 @@ $gem  = $tot30[$id]['gem_ms'] ?? null;
         <div class="dialoog-knoppen">
             <button type="button" class="knop" id="dialoog-annuleer">Annuleren</button>
             <button type="button" class="knop knop-blauw" id="dialoog-ok">OK</button>
+        </div>
+    </div>
+</div>
+
+<div id="pauze-dialoog" class="dialoog" hidden>
+    <div class="dialoog-venster" role="dialog" aria-modal="true">
+        <div id="pauze-tekst" class="dialoog-tekst"></div>
+        <div class="pauze-keuzes">
+            <button type="button" class="knop knop-blauw" data-uren="1">1 uur</button>
+            <button type="button" class="knop knop-blauw" data-uren="4">4 uur</button>
+            <button type="button" class="knop knop-blauw" data-uren="24">24 uur</button>
+            <button type="button" class="knop knop-blauw" data-uren="72">3 dagen</button>
+        </div>
+        <div class="dialoog-knoppen">
+            <button type="button" class="knop" id="pauze-annuleer">Annuleren</button>
         </div>
     </div>
 </div>
@@ -1166,10 +1286,10 @@ function toonInstellingen() {
 
 // Alle historie van één site wissen, na een duidelijke waarschuwing.
 async function wisHistorie(knop, siteId, domein) {
-    var tekst = '⚠️ Alle uptime-historie van ' + domein + ' wissen?\n\n'
+    var tekst = '⚠️ Reset: alle uptime-historie van ' + domein + ' wissen?\n\n'
         + 'Hiermee worden ALLE metingen, de percentages (24 uur, 7 dagen, 30 dagen en 1 jaar), de grafiek en de lijst met storingen '
         + 'van deze site definitief verwijderd. Dit kan niet ongedaan worden gemaakt.\n\n'
-        + 'De controle blijft aan; bij de volgende controle begint de telling opnieuw, alsof de site net is toegevoegd.';
+        + 'Of de site gemeten, gepauzeerd of gestopt is, blijft zoals het is. Bij de volgende meting begint de telling opnieuw, alsof de site net is toegevoegd.';
     if (!await bevestigGevaarlijk(tekst, 'Ja, alle historie wissen')) {
         return;
     }
@@ -1220,17 +1340,60 @@ async function slaInstellingenOp() {
     }
 }
 
-async function zetControle(vakje, siteId) {
-    if (!vakje.checked && !await bevestig('De uptime-controle voor deze site uitzetten?\n\nEen lopende storing wordt dan afgesloten. De metingen tot nu toe blijven bewaard.', 'Uitzetten')) {
-        vakje.checked = true;
-        return;
+// Vraagt hoe lang de pauze duurt; geeft het aantal uren, of null bij Annuleren.
+function kiesPauze(domein) {
+    return new Promise(function (klaar) {
+        var blok = document.getElementById('pauze-dialoog');
+        document.getElementById('pauze-tekst').textContent = 'Hoe lang de meting van ' + domein + ' pauzeren?\n\n'
+            + 'Tijdens de pauze wordt de site niet gemeten en komen er geen e-mails. Daarna gaat de meting vanzelf verder. '
+            + 'De historie blijft bewaard.';
+        var knoppen = blok.querySelectorAll('[data-uren]');
+        var annuleer = document.getElementById('pauze-annuleer');
+        function sluit(waarde) {
+            blok.hidden = true;
+            knoppen.forEach(function (k) { k.onclick = null; });
+            annuleer.onclick = null;
+            document.removeEventListener('keydown', toets, true);
+            klaar(waarde);
+        }
+        function toets(e) {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                sluit(null);
+            }
+        }
+        knoppen.forEach(function (k) { k.onclick = function () { sluit(parseInt(k.dataset.uren, 10)); }; });
+        annuleer.onclick = function () { sluit(null); };
+        document.addEventListener('keydown', toets, true);
+        blok.hidden = false;
+        annuleer.focus();
+    });
+}
+
+// ▶ start (en meet meteen één keer), ⏸ pauze of ⏹ stop voor één site.
+async function zetStand(knop, siteId, domein, stand) {
+    var gegevens = { site_id: siteId, stand: stand };
+    if (stand === 'pauze') {
+        var uren = await kiesPauze(domein);
+        if (!uren) {
+            return;
+        }
+        gegevens.uren = uren;
+    } else if (stand === 'stop') {
+        if (!await bevestig('De meting van ' + domein + ' stoppen?\n\n'
+            + 'De site wordt niet meer gemeten en er komen geen e-mails meer, tot je zelf weer op start (▶) drukt. '
+            + 'Een lopende storing wordt afgesloten. De historie blijft bewaard.', 'Stoppen')) {
+            return;
+        }
     }
-    vakje.disabled = true;
-    var r = await stuur('site', { site_id: siteId, actief: vakje.checked ? '1' : '0' });
+    knop.closest('.actie-knoppen').querySelectorAll('button').forEach(function (k) { k.disabled = true; });
+    if (stand === 'meet') {
+        knop.title = 'Bezig met meten…';
+    }
+    var r = await stuur('stand', gegevens);
     if (!r.succes) {
+        knop.closest('.actie-knoppen').querySelectorAll('button').forEach(function (k) { k.disabled = false; });
         await meld(r.foutmelding || 'Opslaan mislukt.');
-        vakje.checked = !vakje.checked;
-        vakje.disabled = false;
         return;
     }
     location.reload();

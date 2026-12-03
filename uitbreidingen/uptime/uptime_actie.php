@@ -5,7 +5,8 @@
 // JSON-antwoord.
 //
 //   instellingen     useragent, traag_sec, bewaar_dagen, drempel, mail, mail_herstel, mail_anderen
-//   site             site_id, actief, trefwoord - controle per site aan/uit en het trefwoord
+//   site             site_id, trefwoord        - het trefwoord van een site
+//   stand            site_id, stand, uren      - ▶ meten (en meteen één meting), ⏸ pauze (1/4/24/72 uur) of ⏹ stop
 //   wis_historie     site_id                   - alle metingen en storingen van één site wissen (opnieuw beginnen)
 //   useragent_test   -                         - alle sites met beide user-agents opvragen en vergelijken
 //   zelf_controle    opnieuw                   - is er een nieuwere versie van deze uitbreiding?
@@ -85,6 +86,28 @@ try {
             $trefwoord = isset($_POST['trefwoord']) ? (string) $_POST['trefwoord'] : null;
             uptimeZetSite($pdo, $siteId, $actief, $trefwoord);
             antwoord(['succes' => true, 'bericht' => 'Opgeslagen.']);
+
+        case 'stand':
+            $stmt = $pdo->prepare("SELECT id FROM sites WHERE id = ?");
+            $stmt->execute([$siteId]);
+            if (!$stmt->fetchColumn()) {
+                antwoord(['succes' => false, 'foutmelding' => 'Onbekende site.']);
+            }
+            $stand = (string) ($_POST['stand'] ?? '');
+            if (!in_array($stand, ['meet', 'pauze', 'stop'], true)) {
+                antwoord(['succes' => false, 'foutmelding' => 'Onbekende keuze.']);
+            }
+            $uren = (int) ($_POST['uren'] ?? 0);
+            if ($stand === 'pauze' && !in_array($uren, [1, 4, 24, 72], true)) {
+                antwoord(['succes' => false, 'foutmelding' => 'Kies hoe lang de pauze duurt.']);
+            }
+            uptimeZetStand($pdo, $siteId, $stand, $uren);
+            if ($stand !== 'meet') {
+                antwoord(['succes' => true, 'bericht' => $stand === 'pauze' ? 'Gepauzeerd.' : 'Gestopt.']);
+            }
+            // ▶: meteen één meting van deze site, zodat je ziet dat hij loopt.
+            $r = uptimeVoerControleUit($pdo, null, $siteId);
+            antwoord(['succes' => true, 'bericht' => $r['ok'] ? 'De meting loopt weer.' : 'De meting loopt weer; de eerste meting volgt binnen 5 minuten.']);
 
         case 'wis_historie':
             $stmt = $pdo->prepare("SELECT id FROM sites WHERE id = ?");

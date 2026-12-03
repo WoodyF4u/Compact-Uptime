@@ -31,14 +31,14 @@ if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME'])
 require_once __DIR__ . '/uptime_functies.php';
 
 /**
- * Per site-id de HTML voor onder de kolom Website. Sites waar de controle
- * uit staat, krijgen niets.
+ * Per site-id de HTML voor onder de kolom Website. Een gestopte site krijgt
+ * niets; een gepauzeerde site "gepauzeerd tot …" in grijs.
  */
 function uptimeKolomWebsite(PDO $pdo): array
 {
     zorgUptimeTabellen($pdo);
 
-    $sites    = uptimeHaalSites($pdo);
+    $sites    = uptimeHaalSites($pdo, null, true);
     $totalen  = [30 => uptimeTotalenPerSite($pdo, 30), 7 => uptimeTotalenPerSite($pdo, 7), 1 => uptimeTotalenPerSite($pdo, 1)];
     $grens    = time() - UPTIME_VEROUDERD_MINUTEN * 60;
     $h = function ($tekst): string {
@@ -49,6 +49,17 @@ function uptimeKolomWebsite(PDO $pdo): array
     foreach ($sites as $id => $site) {
         $link = 'uitbreidingen/uptime/uptime.php?site_id=' . $id;
         $stijl = 'display: block; margin-top: 3px; font-size: 12px; font-weight: normal; white-space: nowrap; text-decoration: none;';
+
+        $stand = uptimeSiteStand($site);
+        if ($stand === 'stop') {
+            continue;
+        }
+        if ($stand === 'pauze') {
+            $html[$id] = '<a href="' . $h($link) . '" style="' . $stijl . ' color: var(--thema-uitleg-tekst);"'
+                . ' title="Uptime: de meting van deze site is gepauzeerd; daarna gaat hij vanzelf verder.">'
+                . '❚❚ gepauzeerd ' . $h(uptimePauzeTotTekst($site['pauze_tot'])) . '</a>';
+            continue;
+        }
 
         if (empty($site['laatste_meting'])) {
             $html[$id] = '<a href="' . $h($link) . '" style="' . $stijl . ' color: var(--thema-uitleg-tekst);" title="Uptime: deze site is nog niet gemeten.">⏱️ nog geen meting</a>';

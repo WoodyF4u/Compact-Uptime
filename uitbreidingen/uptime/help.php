@@ -335,24 +335,43 @@ th {
         (meer). Zo zie je nooit een groen bolletje dat eigenlijk verouderd is.</li>
         <li><strong>⏱️ nog geen meting</strong> - de site is nog niet gecontroleerd.</li>
     </ul>
-    <p>Staat de controle voor een site uit, dan staat er niets extra's.</p>
+    <p>Is de meting van een site gestopt, dan staat er niets extra's; bij een pauze staat er <em>gepauzeerd tot …</em>.</p>
     </div>
 </details>
 
-<details class="hoofdstuk" id="uptime-per-site">
-    <summary><h2>Per site: controle aan of uit</h2></summary>
+<details class="hoofdstuk" id="uptime-actie">
+    <summary><h2>De knoppen in de kolom Actie</h2></summary>
     <div class="hoofdstuk-inhoud">
-    <p>Elke site wordt standaard gecontroleerd, ook sites die er later bij komen. In het overzicht (kolom <em>Controle</em>) of op
-    de pagina van een site kun je de controle uitzetten, bijvoorbeeld tijdens groot onderhoud of voor een site die bewust offline is.
-    Een lopende storing wordt dan afgesloten; de metingen tot dan toe blijven bewaard.</p>
+    <p>Elke site wordt standaard gemeten, ook sites die er later bij komen. Met de knoppen in de kolom <strong>Actie</strong> (en dezelfde
+    knoppen op de pagina van een site) bedien je de meting per site, net als op een recorder. Er staan steeds alleen de knoppen die op
+    dat moment iets doen. Ga met de muis op een knop staan voor een korte uitleg.</p>
+    <table>
+        <tr><th>Knop</th><th>Wat hij doet</th></tr>
+        <tr><td><strong>▶ Start</strong></td><td>Zet de meting (weer) aan en meet de site meteen één keer, zodat je direct ziet hoe hij ervoor
+        staat. Staat er alleen als de meting gepauzeerd of gestopt is.</td></tr>
+        <tr><td><strong>❚❚ Pauze</strong></td><td>Meet de site tijdelijk niet: je kiest 1 uur, 4 uur, 24 uur of 3 dagen. Daarna gaat de meting
+        vanzelf verder, dus je kunt niet vergeten hem weer aan te zetten. Handig bij onderhoud of een verhuizing. In de kolom <em>Nu</em>
+        staat tot wanneer.</td></tr>
+        <tr><td><strong>■ Stop</strong></td><td>Meet de site niet meer, tot je zelf weer op <strong>▶ Start</strong> drukt. Voor een site die
+        je (voorlopig) niet wilt volgen, bijvoorbeeld een testsite of een site die bewust offline is.</td></tr>
+        <tr><td><strong>↺ Reset</strong></td><td>Wist alle historie van de site, zie <a href="#uptime-opnieuw">Reset</a>.</td></tr>
+    </table>
+    <p>Bij <strong>pauze</strong> en <strong>stop</strong>:</p>
+    <ul>
+        <li>komen er geen e-mails over de site;</li>
+        <li>wordt een storing die nog bezig is afgesloten (zonder e-mail "weer online");</li>
+        <li>blijven alle metingen, percentages en storingen tot dan toe bewaard;</li>
+        <li>wordt de regel in het overzicht grijs. Op de monitorpagina staat bij een pauze in de kolom Website "gepauzeerd tot …";
+        bij een gestopte site staat daar niets extra's.</li>
+    </ul>
     </div>
 </details>
 
 <details class="hoofdstuk" id="uptime-opnieuw">
-    <summary><h2>Opnieuw beginnen</h2></summary>
+    <summary><h2>Reset</h2></summary>
     <div class="hoofdstuk-inhoud">
     <p>Soms wil je de cijfers van een site vanaf nul laten beginnen, bijvoorbeeld na een verhuizing naar een andere hostingpartij:
-    de storing tijdens de verhuizing zegt niets over de nieuwe server. Daarvoor is de knop <strong>↺ Opnieuw beginnen</strong>, in de
+    de storing tijdens de verhuizing zegt niets over de nieuwe server. Daarvoor is de knop <strong>↺ Reset</strong>, in de
     kolom <em>Actie</em> van het overzicht en op de pagina van de site.</p>
     <p>Na een duidelijke waarschuwing worden van die site <strong>definitief</strong> gewist:</p>
     <ul>
@@ -360,9 +379,11 @@ th {
         <li>de dagtotalen, dus alle percentages (24 uur, 7 dagen, 30 dagen en 1 jaar) en de balk met de laatste 90 dagen;</li>
         <li>alle storingen, ook een storing die nog bezig is.</li>
     </ul>
-    <p>Dit kan niet ongedaan worden gemaakt. Of de controle aan staat en het trefwoord blijven gewoon bewaard. Bij de volgende
-    controle begint de telling opnieuw, net als bij een site die pas is toegevoegd: de percentages tonen weer een streepje tot de
-    hele periode gemeten is.</p>
+    <p>Dit kan niet ongedaan worden gemaakt. Of de site gemeten, gepauzeerd of gestopt is, en het trefwoord, blijven zoals ze zijn.
+    Bij de volgende meting begint de telling opnieuw, net als bij een site die pas is toegevoegd: de percentages tonen weer een
+    streepje tot de hele periode gemeten is.</p>
+    <div class="tip">Bij een verhuizing: druk vooraf op <strong>❚❚ Pauze</strong>, en na de verhuizing op <strong>↺ Reset</strong>
+    en <strong>▶ Start</strong>. Dan krijg je tijdens de verhuizing geen storingsmails, en meten de cijfers daarna alleen de nieuwe server.</div>
     </div>
 </details>
 
