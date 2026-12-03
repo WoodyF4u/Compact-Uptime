@@ -6,6 +6,7 @@
 //
 //   instellingen     useragent, traag_sec, bewaar_dagen, drempel, mail, mail_herstel, mail_anderen
 //   site             site_id, actief, trefwoord - controle per site aan/uit en het trefwoord
+//   wis_historie     site_id                   - alle metingen en storingen van één site wissen (opnieuw beginnen)
 //   useragent_test   -                         - alle sites met beide user-agents opvragen en vergelijken
 //   zelf_controle    opnieuw                   - is er een nieuwere versie van deze uitbreiding?
 //   zelf_bijwerken   -                         - deze uitbreiding bijwerken vanaf GitHub
@@ -84,6 +85,27 @@ try {
             $trefwoord = isset($_POST['trefwoord']) ? (string) $_POST['trefwoord'] : null;
             uptimeZetSite($pdo, $siteId, $actief, $trefwoord);
             antwoord(['succes' => true, 'bericht' => 'Opgeslagen.']);
+
+        case 'wis_historie':
+            $stmt = $pdo->prepare("SELECT id FROM sites WHERE id = ?");
+            $stmt->execute([$siteId]);
+            if (!$stmt->fetchColumn()) {
+                antwoord(['succes' => false, 'foutmelding' => 'Onbekende site.']);
+            }
+            // Niet tijdens een lopende controle, anders schrijft die oude
+            // stand terug na het wissen.
+            $slot = uptimeSlotNaam($pdo);
+            $stmt = $pdo->prepare('SELECT GET_LOCK(?, 10)');
+            $stmt->execute([$slot]);
+            if ((int) $stmt->fetchColumn() !== 1) {
+                antwoord(['succes' => false, 'foutmelding' => 'Er loopt net een controle. Probeer het over een minuut opnieuw.']);
+            }
+            try {
+                uptimeWisHistorie($pdo, $siteId);
+            } finally {
+                $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$slot]);
+            }
+            antwoord(['succes' => true, 'bericht' => 'De historie is gewist.']);
 
         case 'useragent_test':
             antwoord(['succes' => true, 'rijen' => array_map(function ($r) {

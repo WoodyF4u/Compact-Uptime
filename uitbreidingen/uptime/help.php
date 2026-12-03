@@ -348,6 +348,24 @@ th {
     </div>
 </details>
 
+<details class="hoofdstuk" id="uptime-opnieuw">
+    <summary><h2>Opnieuw beginnen</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Soms wil je de cijfers van een site vanaf nul laten beginnen, bijvoorbeeld na een verhuizing naar een andere hostingpartij:
+    de storing tijdens de verhuizing zegt niets over de nieuwe server. Daarvoor is de knop <strong>↺ Opnieuw beginnen</strong>, in de
+    kolom <em>Actie</em> van het overzicht en op de pagina van de site.</p>
+    <p>Na een duidelijke waarschuwing worden van die site <strong>definitief</strong> gewist:</p>
+    <ul>
+        <li>alle losse metingen (en daarmee de grafiek van de responstijd);</li>
+        <li>de dagtotalen, dus alle percentages (24 uur, 7 dagen, 30 dagen en 1 jaar) en de balk met de laatste 90 dagen;</li>
+        <li>alle storingen, ook een storing die nog bezig is.</li>
+    </ul>
+    <p>Dit kan niet ongedaan worden gemaakt. Of de controle aan staat en het trefwoord blijven gewoon bewaard. Bij de volgende
+    controle begint de telling opnieuw, net als bij een site die pas is toegevoegd: de percentages tonen weer een streepje tot de
+    hele periode gemeten is.</p>
+    </div>
+</details>
+
 <details class="hoofdstuk" id="uptime-trefwoord">
     <summary><h2>Trefwoord</h2></summary>
     <div class="hoofdstuk-inhoud">

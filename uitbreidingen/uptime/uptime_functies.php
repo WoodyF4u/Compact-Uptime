@@ -721,6 +721,34 @@ function uptimeZetSite(PDO $pdo, int $siteId, ?bool $actief, ?string $trefwoord)
     uptimeWerkSiteBij($pdo, $siteId, $velden);
 }
 
+/**
+ * Wist alle uptime-historie van één site: de losse metingen, de dagtotalen
+ * en de storingen, en zet de stand terug alsof de site nog nooit gemeten
+ * is. Bedoeld voor een nieuwe start, bijvoorbeeld na een verhuizing naar
+ * een andere hostingpartij. Of de controle aan staat en het trefwoord
+ * blijven zoals ze zijn; de telling begint bij de volgende controle opnieuw.
+ */
+function uptimeWisHistorie(PDO $pdo, int $siteId): void
+{
+    zorgUptimeTabellen($pdo);
+    foreach (['uptime_metingen', 'uptime_dagtotalen', 'uptime_storingen'] as $tabel) {
+        $pdo->prepare("DELETE FROM `$tabel` WHERE site_id = ?")->execute([$siteId]);
+    }
+    $pdo->prepare("INSERT IGNORE INTO uptime_sites (site_id) VALUES (?)")->execute([$siteId]);
+    uptimeWerkSiteBij($pdo, $siteId, [
+        'status'           => 0,
+        'status_sinds'     => null,
+        'laatste_meting'   => null,
+        'laatste_http'     => 0,
+        'laatste_ms'       => null,
+        'laatste_fouttype' => 0,
+        'fout_teller'      => 0,
+        'storing_sinds'    => null,
+        'open_storing_id'  => null,
+        'eerste_meting'    => null,
+    ]);
+}
+
 /** Herberekent de dagtotalen vanaf $vanafDatum voor de opgegeven sites. */
 function uptimeWerkDagtotalenBij(PDO $pdo, array $siteIds, string $vanafDatum): void
 {

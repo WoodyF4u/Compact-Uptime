@@ -1,12 +1,11 @@
 {
-    "versie": "1.0.2",
-    "datum": "2026-12-01",
-    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.2/uitbreiding-uptime.zip",
-    "sha256": "42e0c7a57bf96404790c0c726cfe6db2843f77ba59b6be33bd2c7c14ae95136b",
+    "versie": "1.0.3",
+    "datum": "2026-12-03",
+    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.3/uitbreiding-uptime.zip",
+    "sha256": "9ad7736b329e004565da6e5c12f28c855795a88d03340ad7cae7e3586e68bc7c",
     "wijzigingen": [
-        "Instellingen en Help rechts boven het overzicht",
-        "Klik op de versie om meteen te kijken of er een nieuwere is",
-        "Percentages pas als de hele periode gemeten is",
-        "Meer ruimte voor de kolom Controle"
+        "Laatste controle telt alleen de sites van de gekozen categorie",
+        "Kolom Actie met Opnieuw beginnen: alle historie van een site wissen",
+        "Opnieuw beginnen ook op de pagina van een site"
     ]
 }

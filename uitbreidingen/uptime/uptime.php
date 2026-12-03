@@ -48,7 +48,6 @@ $cronOpdrachten = [
 ];
 
 $laatsteRun     = (string) haalInstelling($pdo, 'uptime_laatste_run', '');
-$samenvatting   = (string) haalInstelling($pdo, 'uptime_laatste_samenvatting', '');
 $verouderd      = uptimeControleVerouderd($pdo);
 
 function h($tekst): string
@@ -140,6 +139,37 @@ $tot365 = uptimeTotalenPerSite($pdo, 365);
 $aantalActief      = count(array_filter($sites, function ($s) { return (int) $s['uptime_actief'] === 1; }));
 $aantalGeblokkeerd = count(array_filter($sites, function ($s) { return (int) $s['uptime_actief'] === 1 && (int) $s['status'] === UPTIME_GEBLOKKEERD; }));
 $aantalStoring     = count(array_filter($sites, function ($s) { return (int) $s['uptime_actief'] === 1 && (int) $s['status'] === UPTIME_STORING; }));
+
+// "Laatste controle" voor de gekozen categorie: alleen de sites van die
+// categorie tellen mee (eigen websites of websites van anderen).
+$gemetenSites = array_filter($sites, function ($s) {
+    return (int) $s['uptime_actief'] === 1 && !empty($s['laatste_meting']);
+});
+$laatsteControleTekst = '';
+if ($gemetenSites) {
+    $tel = [UPTIME_OK => 0, UPTIME_TRAAG => 0, UPTIME_STORING => 0, UPTIME_GEBLOKKEERD => 0, UPTIME_ONBEKEND => 0];
+    $laatsteTijd = '';
+    foreach ($gemetenSites as $s) {
+        $st = (int) $s['status'];
+        if (isset($tel[$st])) {
+            $tel[$st]++;
+        }
+        $laatsteTijd = max($laatsteTijd, (string) $s['laatste_meting']);
+    }
+    $n = count($gemetenSites);
+    $delen = [($tel[UPTIME_OK] + $tel[UPTIME_TRAAG]) . ' online' . ($tel[UPTIME_TRAAG] > 0 ? ' (waarvan ' . $tel[UPTIME_TRAAG] . ' traag)' : '')];
+    if ($tel[UPTIME_STORING] > 0) {
+        $delen[] = $tel[UPTIME_STORING] . ' storing';
+    }
+    if ($tel[UPTIME_GEBLOKKEERD] > 0) {
+        $delen[] = $tel[UPTIME_GEBLOKKEERD] . ' geblokkeerd';
+    }
+    if ($tel[UPTIME_ONBEKEND] > 0) {
+        $delen[] = $tel[UPTIME_ONBEKEND] . ' onbekend';
+    }
+    $laatsteControleTekst = 'Laatste controle: ' . datumTijd($laatsteTijd) . ' - '
+        . $n . ($n === 1 ? ' website' : ' websites') . ' gecontroleerd: ' . implode(', ', $delen) . '.';
+}
 
 if ($detail === null) {
     $tot24 = [];
@@ -568,6 +598,22 @@ td.controle, th.controle {
     white-space: nowrap;
 }
 
+td.actie, th.actie {
+    padding-left: 16px;
+    white-space: nowrap;
+}
+
+/* Bevestigen van iets wat niet terug te draaien is: rood. */
+.knop.knop-rood:not(:disabled) {
+    background: #c0392b;
+    color: white;
+    font-weight: bold;
+}
+
+.knop.knop-rood:hover:not(:disabled) {
+    background: #a5281b;
+}
+
 select,
 input[type="number"],
 input[type="text"] {
@@ -824,7 +870,7 @@ input[type="text"] {
 <?php endif; ?>
 
 <div class="werkbalk">
-    <span id="voortgang-tekst" class="klein"><?php echo $laatsteRun !== '' ? 'Laatste controle: ' . h(datumTijd($laatsteRun)) . ($samenvatting !== '' ? ' - ' . h($samenvatting) : '') : ''; ?></span>
+    <span id="voortgang-tekst" class="klein"><?php echo h($laatsteControleTekst); ?></span>
     <div class="werkbalk-rechts">
         <button type="button" class="knop" onclick="toonInstellingen()"><span class="icoon-glyph">⚙️</span> Instellingen</button>
         <a class="knop" href="help.php" title="De volledige uitleg bij de uitbreiding Uptime"><span class="icoon-glyph">❓</span> Help</a>
@@ -929,6 +975,7 @@ input[type="text"] {
     <th class="getal">1 jaar</th>
     <th class="getal">Storingen<br><span style="font-weight: normal;">30 dagen</span></th>
     <th class="controle">Controle<?php echo hulpIcoon('uptime-per-site', 'Per site de controle aan- of uitzetten, bijvoorbeeld tijdens groot onderhoud. Met de controle uit wordt een lopende storing afgesloten.'); ?></th>
+    <th class="actie">Actie<?php echo hulpIcoon('uptime-opnieuw', 'Opnieuw beginnen wist alle metingen, percentages en storingen van die site, bijvoorbeeld na een verhuizing naar een andere hostingpartij. De telling begint daarna opnieuw.'); ?></th>
 </tr>
 <?php foreach ($sites as $id => $s): ?>
 <?php $aan = (int) $s['uptime_actief'] === 1; ?>
@@ -942,6 +989,7 @@ input[type="text"] {
     <td data-label="1 jaar" class="getal"><?php echo pctCel($tot365[$id]['pct'] ?? null, $s['eerste_meting'], 365); ?></td>
     <td data-label="Storingen (30 d)" class="getal"><?php $n = (int) ($tot30[$id]['storingen'] ?? 0); echo $n > 0 ? '<span class="rood">' . $n . '</span>' : '<span class="klein">0</span>'; ?></td>
     <td data-label="Controle" class="controle"><label style="font-weight: normal; display: inline;"><input type="checkbox" <?php echo $aan ? 'checked' : ''; ?> onchange="zetControle(this, <?php echo $id; ?>)"> aan</label></td>
+    <td data-label="Actie" class="actie"><button type="button" class="knop knop-klein" onclick="wisHistorie(this, <?php echo $id; ?>, <?php echo h(json_encode($s['domein'])); ?>)" title="Alle metingen, percentages en storingen van deze site wissen en opnieuw beginnen">↺ Opnieuw beginnen</button></td>
 </tr>
 <?php endforeach; ?>
 </table>
@@ -1000,6 +1048,11 @@ $gem  = $tot30[$id]['gem_ms'] ?? null;
         <input type="text" id="site-trefwoord" maxlength="255" value="<?php echo h($detail['trefwoord']); ?>">
         <button type="button" class="knop opslaan knop-klein" onclick="slaTrefwoordOp(<?php echo $id; ?>)">Opslaan</button>
         <?php echo hulpIcoon('uptime-trefwoord', 'Met een trefwoord telt een pagina pas als online als dat woord erop staat. Zo valt ook een foutpagina op die toch de code 200 (in orde) teruggeeft.'); ?>
+    </div>
+    <div class="regel">
+        <button type="button" class="knop knop-klein" onclick="wisHistorie(this, <?php echo $id; ?>, <?php echo h(json_encode($detail['domein'])); ?>)">↺ Opnieuw beginnen</button>
+        <span class="klein">Wist alle metingen, percentages en storingen van deze site, bijvoorbeeld na een verhuizing naar een andere hostingpartij.</span>
+        <?php echo hulpIcoon('uptime-opnieuw', 'Opnieuw beginnen wist alle metingen, percentages en storingen van deze site. De telling begint daarna opnieuw.'); ?>
     </div>
     <div class="klein">Gecontroleerd adres: <?php echo h(bepaalSiteUrl($detail)); ?></div>
 </div>
@@ -1111,6 +1164,26 @@ function toonInstellingen() {
 // Instellingen
 // ------------------------------------------------------------------
 
+// Alle historie van één site wissen, na een duidelijke waarschuwing.
+async function wisHistorie(knop, siteId, domein) {
+    var tekst = '⚠️ Alle uptime-historie van ' + domein + ' wissen?\n\n'
+        + 'Hiermee worden ALLE metingen, de percentages (24 uur, 7 dagen, 30 dagen en 1 jaar), de grafiek en de lijst met storingen '
+        + 'van deze site definitief verwijderd. Dit kan niet ongedaan worden gemaakt.\n\n'
+        + 'De controle blijft aan; bij de volgende controle begint de telling opnieuw, alsof de site net is toegevoegd.';
+    if (!await bevestigGevaarlijk(tekst, 'Ja, alle historie wissen')) {
+        return;
+    }
+    knop.disabled = true;
+    var r = await stuur('wis_historie', { site_id: siteId });
+    if (!r.succes) {
+        knop.disabled = false;
+        await meld(r.foutmelding || 'Wissen mislukt.');
+        return;
+    }
+    await meld('✅ De historie van ' + domein + ' is gewist.');
+    location.reload();
+}
+
 // Kopieert een cronjob-opdracht; lukt dat niet, dan verschijnt hij om zelf te selecteren.
 function kopieerOpdracht(knop) {
     var tekst = knop.dataset.opdracht;
@@ -1205,6 +1278,8 @@ async function vergelijkUserAgents() {
 // ------------------------------------------------------------------
 // In plaats van confirm() en alert() van de browser: die kan een browser
 // stilletjes blokkeren, waarna een knop niets lijkt te doen.
+// Soort "gevaarlijk": een rode knop, en Annuleren heeft de focus, zodat
+// een Enter per ongeluk niets wist.
 function toonDialoog(tekst, soort, okTekst) {
     return new Promise(function (klaar) {
         var blok     = document.getElementById('dialoog');
@@ -1212,9 +1287,10 @@ function toonDialoog(tekst, soort, okTekst) {
         var annuleer = document.getElementById('dialoog-annuleer');
         document.getElementById('dialoog-tekst').textContent = tekst;
         ok.textContent = okTekst || 'OK';
+        ok.className = 'knop ' + (soort === 'gevaarlijk' ? 'knop-rood' : 'knop-blauw');
         annuleer.hidden = soort === 'meld';
         blok.hidden = false;
-        ok.focus();
+        (soort === 'gevaarlijk' ? annuleer : ok).focus();
 
         function sluit(waarde) {
             blok.hidden = true;
@@ -1239,6 +1315,10 @@ function toonDialoog(tekst, soort, okTekst) {
 
 function bevestig(tekst, okTekst) {
     return toonDialoog(tekst, 'bevestig', okTekst);
+}
+
+function bevestigGevaarlijk(tekst, okTekst) {
+    return toonDialoog(tekst, 'gevaarlijk', okTekst);
 }
 
 function meld(tekst) {
