@@ -2,7 +2,7 @@
 
 Uitbreiding **Uptime** voor [Mijn Websites Monitor](https://github.com/JVNL/joomlanl-monitor).
 
-Met deze uitbreiding houdt de monitor bij of je sites bereikbaar zijn. Elke 5 minuten vraagt hij de homepage van elke site op zoals een bezoeker dat doet. Je ziet per site of hij nu online is, de responstijd, en de uptime over 24 uur, 7 dagen, 30 dagen en een jaar. Bij een storing krijg je een e-mail, en ook weer als de site online is.
+Met deze uitbreiding houdt de monitor bij of je sites bereikbaar zijn. Elke 5 minuten vraagt hij de homepage van elke site op zoals een bezoeker dat doet. Je ziet per site of hij nu online is, de responstijd, hoe lang hij al gemeten wordt, de uptime over die periode en het aantal storingen. Bij een storing krijg je een e-mail, en ook weer als de site online is.
 
 ## Wat zit hierin
 
@@ -19,8 +19,9 @@ Met deze uitbreiding houdt de monitor bij of je sites bereikbaar zijn. Elke 5 mi
 - Geen vals alarm als de monitor zelf geen internet heeft: dan tellen de metingen als onbekend.
 - Eén e-mail per controle bij nieuwe storingen en bij herstel (met de duur), naar het adres dat in de monitor is ingesteld. Voor websites van anderen alleen als je dat aanzet.
 - Per site: de controle aan of uit, en een trefwoord dat op de homepage moet staan (zo valt ook een foutpagina met code 200 op).
-- Per site een grafiek van de responstijd over 24 uur, een balk met de laatste 90 dagen en alle storingen.
-- In de kolom Website op de monitorpagina een extra regel met de stand van nu en de uptime over 30 dagen.
+- Per site een grafiek van de responstijd over de laatste 24 uur, week, maand of jaar, een balk met de laatste 90 dagen en alle storingen.
+- Sorteren op status en storingen, zodat sites met problemen bovenaan staan.
+- In de kolom Website op de monitorpagina een extra regel met de stand van nu en de uptime over de opnameperiode.
 - Een vergelijking van de twee manieren waarop de monitor zich kan voorstellen (eigen naam of als browser), op alle sites tegelijk.
 
 ## Wat je nodig hebt

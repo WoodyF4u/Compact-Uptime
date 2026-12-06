@@ -108,16 +108,25 @@ function actieKnoppen(array $site, int $id): string
 }
 
 /**
- * Een percentage, of een streepje zolang de site nog niet de hele periode
- * gemeten is (bijvoorbeeld "7 dagen" pas na 7 dagen).
+ * De status: het uptime-percentage over de hele opnameperiode, of een
+ * streepje zolang er nog niets gemeten is.
  */
-function pctCel(?float $pct, ?string $eersteMeting, int $dagen): string
+function statusCel(?array $t, ?string $eersteMeting): string
 {
-    if (!uptimePeriodeGemeten($eersteMeting, $dagen)) {
-        return '<span class="klein" title="' . h(uptimePeriodeNogNietTekst($eersteMeting, $dagen)) . '">–</span>';
+    $pct = $t['pct'] ?? null;
+    if ($pct === null || empty($eersteMeting)) {
+        return '<span class="klein" title="Nog niet gemeten.">–</span>';
     }
+    $titel = 'Uptime over de opnameperiode van ' . uptimeOpnameTekst($eersteMeting)
+        . ' (' . number_format((int) $t['metingen'], 0, ',', '.') . ' metingen).';
 
-    return '<span class="' . uptimePercentageKlasse($pct) . '">' . h(uptimeToonPercentage($pct)) . '</span>';
+    return '<span class="' . uptimePercentageKlasse($pct) . '" title="' . h($titel) . '">' . h(uptimeToonPercentage($pct)) . '</span>';
+}
+
+/** Het aantal storingen in de opnameperiode; rood als het er een of meer zijn. */
+function storingenCel(int $aantal): string
+{
+    return $aantal > 0 ? '<span class="rood">' . $aantal . '</span>' : '<span class="klein">0</span>';
 }
 
 /** Het bolletje met de huidige stand van een site. */
@@ -169,9 +178,8 @@ if ($detailId > 0) {
 }
 
 $sites = uptimeHaalSites($pdo, $categorie, true);
-$tot7   = uptimeTotalenPerSite($pdo, 7);
-$tot30  = uptimeTotalenPerSite($pdo, 30);
-$tot365 = uptimeTotalenPerSite($pdo, 365);
+// Cijfers over de hele opnameperiode (sinds de eerste meting of de laatste reset).
+$totaal = uptimeTotalenOpname($pdo);
 $aantalActief      = count(array_filter($sites, function ($s) { return uptimeSiteStand($s) === 'meet'; }));
 $aantalGeblokkeerd = count(array_filter($sites, function ($s) { return uptimeSiteStand($s) === 'meet' && (int) $s['status'] === UPTIME_GEBLOKKEERD; }));
 $aantalStoring     = count(array_filter($sites, function ($s) { return uptimeSiteStand($s) === 'meet' && (int) $s['status'] === UPTIME_STORING; }));
@@ -208,10 +216,6 @@ if ($gemetenSites) {
 }
 
 if ($detail === null) {
-    $tot24 = [];
-    foreach ($sites as $id => $s) {
-        $tot24[$id] = !empty($s['eerste_meting']) ? uptimeTotaal24Uur($pdo, $id) : null;
-    }
     $stmt = $pdo->prepare("
         SELECT st.*, s.domein FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
         WHERE s.categorie = ? ORDER BY st.begin DESC LIMIT 200
@@ -223,10 +227,9 @@ if ($detail === null) {
     $stmt->execute([$detailId]);
     $storingen = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    // Metingen van de laatste 24 uur, voor de grafiek.
-    $stmt = $pdo->prepare("SELECT tijdstip, status, responstijd_ms FROM uptime_metingen WHERE site_id = ? AND tijdstip >= ? ORDER BY tijdstip");
-    $stmt->execute([$detailId, date('Y-m-d H:i:s', time() - 86400)]);
-    $metingen24 = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    // De grafiek: laatste 24 uur (standaard), week, maand of jaar.
+    $grafiekPeriode  = in_array($_GET['grafiek'] ?? '', ['week', 'maand', 'jaar'], true) ? $_GET['grafiek'] : '24u';
+    $grafiekGegevens = grafiekGegevens($pdo, $detailId, $grafiekPeriode);
 
     // De laatste 90 dagen, voor de dagbalk.
     $stmt = $pdo->prepare("SELECT * FROM uptime_dagtotalen WHERE site_id = ? AND datum >= ?");
@@ -235,18 +238,124 @@ if ($detail === null) {
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $d) {
         $dagen[$d['datum']] = $d;
     }
-    $pct24 = uptimeTotaal24Uur($pdo, $detailId);
+}
+
+const GRAFIEK_PERIODES = [
+    '24u'   => 'Laatste 24 uur',
+    'week'  => 'Laatste week',
+    'maand' => 'Laatste maand',
+    'jaar'  => 'Laatste jaar',
+];
+
+/** "do" voor donderdag, enzovoort. */
+function dagAfkorting(int $t): string
+{
+    return ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'][(int) date('w', $t)];
 }
 
 /**
- * Grafiek (SVG) van de responstijd over de laatste 24 uur. Een lijn per
- * aaneengesloten stuk met goede metingen; storingen als rode streepjes
- * onderaan. Elk punt heeft een tooltip.
+ * De punten voor de grafiek van één site over een periode. Over 24 uur elke
+ * meting apart; over een week het gemiddelde per uur, over een maand per 3
+ * uur, en over een jaar per dag (uit de dagtotalen, die altijd bewaard
+ * blijven). Een punt: tijd (midden van het vak), gemiddelde responstijd,
+ * aantal mislukte en geblokkeerde metingen, en de tekst voor de tooltip.
  */
-function responstijdGrafiek(array $metingen): string
+function grafiekGegevens(PDO $pdo, int $siteId, string $periode): array
 {
-    if (!$metingen) {
-        return '<div class="leeg">Nog geen metingen in de laatste 24 uur.</div>';
+    $eind   = time();
+    $duur   = ['24u' => 86400, 'week' => 7 * 86400, 'maand' => 30 * 86400, 'jaar' => 365 * 86400][$periode];
+    $begin  = $eind - $duur;
+    $punten = [];
+
+    if ($periode === 'jaar') {
+        $stmt = $pdo->prepare("SELECT * FROM uptime_dagtotalen WHERE site_id = ? AND datum >= ? ORDER BY datum");
+        $stmt->execute([$siteId, date('Y-m-d', $begin)]);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $d) {
+            $t   = strtotime($d['datum'] . ' 12:00:00');
+            $ms  = (int) $d['aantal_ms'] > 0 ? (int) round($d['som_ms'] / $d['aantal_ms']) : null;
+            $pct = uptimePercentage((int) $d['metingen'], (int) $d['storing'], (int) $d['geblokkeerd'] + (int) $d['onbekend']);
+            $punten[] = [
+                't'     => $t,
+                'ms'    => $ms,
+                'fout'  => (int) $d['storing'],
+                'blok'  => (int) $d['geblokkeerd'],
+                'tekst' => dagAfkorting($t) . ' ' . date('d-m-Y', $t) . ': '
+                    . ($ms !== null ? 'gem. ' . msTekst($ms) : 'geen geslaagde meting') . ', ' . uptimeToonPercentage($pct)
+                    . ((int) $d['storing'] > 0 ? ', ' . (int) $d['storing'] . ' mislukte meting(en)' : ''),
+            ];
+        }
+
+        return ['begin' => $begin, 'eind' => $eind, 'vak' => 86400, 'punten' => $punten, 'periode' => $periode];
+    }
+
+    $stmt = $pdo->prepare("SELECT tijdstip, status, responstijd_ms FROM uptime_metingen WHERE site_id = ? AND tijdstip >= ? ORDER BY tijdstip");
+    $stmt->execute([$siteId, date('Y-m-d H:i:s', $begin)]);
+    $metingen = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    if ($periode === '24u') {
+        foreach ($metingen as $m) {
+            $t  = strtotime($m['tijdstip']);
+            $st = (int) $m['status'];
+            $ok = uptimeIsGoed($st) && $m['responstijd_ms'] !== null;
+            $punten[] = [
+                't'     => $t,
+                'ms'    => $ok ? (int) $m['responstijd_ms'] : null,
+                'fout'  => $st === UPTIME_STORING ? 1 : 0,
+                'blok'  => $st === UPTIME_GEBLOKKEERD ? 1 : 0,
+                'tekst' => date('H:i', $t) . ' - ' . ($ok ? msTekst($m['responstijd_ms']) . ($st === UPTIME_TRAAG ? ' (traag)' : '') : uptimeStatusInfo($st)['tekst']),
+            ];
+        }
+
+        return ['begin' => $begin, 'eind' => $eind, 'vak' => 300, 'punten' => $punten, 'periode' => $periode];
+    }
+
+    // Week: per uur; maand: per 3 uur. Vakken op hele uren van de eigen tijdzone.
+    $vak  = $periode === 'week' ? 3600 : 10800;
+    $vakken = [];
+    foreach ($metingen as $m) {
+        $t   = strtotime($m['tijdstip']);
+        $sleutel = intdiv($t + (int) date('Z', $t), $vak);
+        if (!isset($vakken[$sleutel])) {
+            $vakken[$sleutel] = ['som' => 0, 'aantal' => 0, 'fout' => 0, 'blok' => 0, 'metingen' => 0];
+        }
+        $st = (int) $m['status'];
+        $vakken[$sleutel]['metingen']++;
+        if (uptimeIsGoed($st) && $m['responstijd_ms'] !== null) {
+            $vakken[$sleutel]['som'] += (int) $m['responstijd_ms'];
+            $vakken[$sleutel]['aantal']++;
+        } elseif ($st === UPTIME_STORING) {
+            $vakken[$sleutel]['fout']++;
+        } elseif ($st === UPTIME_GEBLOKKEERD) {
+            $vakken[$sleutel]['blok']++;
+        }
+    }
+    foreach ($vakken as $sleutel => $v) {
+        $vakBegin = $sleutel * $vak - (int) date('Z', $sleutel * $vak);
+        $ms = $v['aantal'] > 0 ? (int) round($v['som'] / $v['aantal']) : null;
+        $punten[] = [
+            't'     => $vakBegin + intdiv($vak, 2),
+            'ms'    => $ms,
+            'fout'  => $v['fout'],
+            'blok'  => $v['blok'],
+            'tekst' => dagAfkorting($vakBegin) . ' ' . date('d-m H:i', $vakBegin) . '-' . date('H:i', $vakBegin + $vak) . ': '
+                . ($ms !== null ? 'gem. ' . msTekst($ms) : 'geen geslaagde meting')
+                . ($v['fout'] > 0 ? ', ' . $v['fout'] . ' mislukte meting(en)' : ''),
+        ];
+    }
+
+    return ['begin' => $begin, 'eind' => $eind, 'vak' => $vak, 'punten' => $punten, 'periode' => $periode];
+}
+
+/**
+ * Grafiek (SVG) van de responstijd. Een lijn per aaneengesloten stuk met
+ * geslaagde metingen; mislukte metingen als rode (en geblokkeerde als gele)
+ * streepjes onderaan. Elk punt heeft een tooltip.
+ */
+function responstijdGrafiek(array $g): string
+{
+    $punten = $g['punten'];
+    if (!$punten) {
+        return '<div class="leeg">Nog geen metingen in deze periode.</div>';
     }
     $breedte = 900;
     $hoogte  = 200;
@@ -256,13 +365,14 @@ function responstijdGrafiek(array $metingen): string
     $onder   = 34;
     $plotB   = $breedte - $links - $rechts;
     $plotH   = $hoogte - $boven - $onder;
-    $eind    = time();
-    $begin   = $eind - 86400;
+    $begin   = $g['begin'];
+    $eind    = $g['eind'];
+    $duur    = max(1, $eind - $begin);
 
     $max = 0;
-    foreach ($metingen as $m) {
-        if (uptimeIsGoed((int) $m['status']) && $m['responstijd_ms'] !== null) {
-            $max = max($max, (int) $m['responstijd_ms']);
+    foreach ($punten as $p) {
+        if ($p['ms'] !== null) {
+            $max = max($max, $p['ms']);
         }
     }
     // Een rond maximum voor de as: 500, 1000, 2000, 5000 ...
@@ -275,14 +385,14 @@ function responstijdGrafiek(array $metingen): string
     }
     $asMax = max($stap * 2, (int) ceil(max($max, 1) / $stap) * $stap);
 
-    $x = function (int $t) use ($begin, $links, $plotB): float {
-        return round($links + ($t - $begin) / 86400 * $plotB, 1);
+    $x = function (int $t) use ($begin, $duur, $links, $plotB): float {
+        return round($links + max(0, min(1, ($t - $begin) / $duur)) * $plotB, 1);
     };
     $y = function (int $ms) use ($asMax, $boven, $plotH): float {
         return round($boven + $plotH - min($ms, $asMax) / $asMax * $plotH, 1);
     };
 
-    $svg = '<svg class="grafiek" viewBox="0 0 ' . $breedte . ' ' . $hoogte . '" role="img" aria-label="Responstijd van de laatste 24 uur">';
+    $svg = '<svg class="grafiek" viewBox="0 0 ' . $breedte . ' ' . $hoogte . '" role="img" aria-label="Responstijd">';
 
     // Rasterlijnen en waarden op de y-as.
     for ($w = 0; $w <= $asMax; $w += $stap) {
@@ -290,39 +400,57 @@ function responstijdGrafiek(array $metingen): string
         $svg .= '<line x1="' . $links . '" x2="' . ($breedte - $rechts) . '" y1="' . $yy . '" y2="' . $yy . '" class="raster"/>'
             . '<text x="' . ($links - 6) . '" y="' . ($yy + 4) . '" text-anchor="end" class="as-tekst">' . h(number_format($w, 0, ',', '.')) . ' ms</text>';
     }
-    // Tijden op de x-as, elke 3 uur.
-    $eersteUur = (int) (ceil($begin / 10800) * 10800);
-    for ($t = $eersteUur; $t <= $eind; $t += 10800) {
-        $svg .= '<text x="' . $x($t) . '" y="' . ($hoogte - 12) . '" text-anchor="middle" class="as-tekst">' . date('H:i', $t) . '</text>';
+
+    // Tijden op de x-as, passend bij de periode.
+    $asLabels = [];
+    if ($g['periode'] === '24u') {
+        for ($t = (int) (ceil($begin / 10800) * 10800); $t <= $eind; $t += 10800) {
+            $asLabels[$t] = date('H:i', $t);
+        }
+    } elseif ($g['periode'] === 'jaar') {
+        $maanden = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+        for ($t = strtotime(date('Y-m-01', $begin) . ' +1 month'); $t <= $eind; $t = strtotime('+1 month', $t)) {
+            $asLabels[$t] = $maanden[(int) date('n', $t) - 1];
+        }
+    } else {
+        $stapDagen = $g['periode'] === 'week' ? 1 : 5;
+        for ($t = strtotime(date('Y-m-d', $begin) . ' +1 day'), $i = 0; $t <= $eind; $t = strtotime('+1 day', $t), $i++) {
+            if ($i % $stapDagen === 0) {
+                $asLabels[$t] = $g['periode'] === 'week' ? dagAfkorting($t) . ' ' . date('d-m', $t) : date('d-m', $t);
+            }
+        }
+    }
+    foreach ($asLabels as $t => $label) {
+        $svg .= '<line x1="' . $x($t) . '" x2="' . $x($t) . '" y1="' . ($boven + $plotH) . '" y2="' . ($boven + $plotH + 4) . '" class="raster"/>'
+            . '<text x="' . $x($t) . '" y="' . ($hoogte - 12) . '" text-anchor="middle" class="as-tekst">' . h($label) . '</text>';
     }
 
-    // Lijnstukken: onderbroken bij een storing of een gat van meer dan 12 minuten.
-    $stukken = [];
-    $huidig  = [];
-    $vorigeT = null;
-    $punten  = '';
+    // Lijnstukken: onderbroken bij een vak zonder geslaagde meting, of een
+    // gat van meer dan 2,5 vakken.
+    $stukken   = [];
+    $huidig    = [];
+    $vorigeT   = null;
+    $doelen    = '';
     $streepjes = '';
-    foreach ($metingen as $m) {
-        $t  = strtotime($m['tijdstip']);
-        $st = (int) $m['status'];
-        if (uptimeIsGoed($st) && $m['responstijd_ms'] !== null) {
-            if ($vorigeT !== null && $t - $vorigeT > 720 && $huidig) {
+    $vakBreed  = max(3, $g['vak'] / $duur * $plotB);
+    foreach ($punten as $p) {
+        $t = $p['t'];
+        if ($p['fout'] > 0 || $p['blok'] > 0) {
+            $klasse = $p['fout'] > 0 ? 'streep-rood' : 'streep-geel';
+            $streepjes .= '<rect x="' . round($x($t) - $vakBreed / 2, 1) . '" y="' . ($boven + $plotH + 2) . '" width="' . round($vakBreed, 1) . '" height="8" rx="1" class="' . $klasse . '"><title>' . h($p['tekst']) . '</title></rect>';
+        }
+        if ($p['ms'] !== null) {
+            if ($vorigeT !== null && $t - $vorigeT > $g['vak'] * 2.5 && $huidig) {
                 $stukken[] = $huidig;
                 $huidig = [];
             }
-            $huidig[] = $x($t) . ',' . $y((int) $m['responstijd_ms']);
-            $punten .= '<circle cx="' . $x($t) . '" cy="' . $y((int) $m['responstijd_ms']) . '" r="5" class="punt"><title>'
-                . date('H:i', $t) . ' - ' . h(msTekst($m['responstijd_ms'])) . ($st === UPTIME_TRAAG ? ' (traag)' : '') . '</title></circle>';
+            $huidig[] = $x($t) . ',' . $y($p['ms']);
+            $doelen .= '<circle cx="' . $x($t) . '" cy="' . $y($p['ms']) . '" r="5" class="punt"><title>' . h($p['tekst']) . '</title></circle>';
             $vorigeT = $t;
         } else {
             if ($huidig) {
                 $stukken[] = $huidig;
                 $huidig = [];
-            }
-            if ($st === UPTIME_STORING || $st === UPTIME_GEBLOKKEERD) {
-                $info = uptimeStatusInfo($st);
-                $streepjes .= '<rect x="' . ($x($t) - 2) . '" y="' . ($boven + $plotH + 2) . '" width="4" height="8" rx="1" class="'
-                    . ($st === UPTIME_STORING ? 'streep-rood' : 'streep-geel') . '"><title>' . date('H:i', $t) . ' - ' . h($info['tekst']) . '</title></rect>';
             }
             $vorigeT = null;
         }
@@ -339,7 +467,7 @@ function responstijdGrafiek(array $metingen): string
         }
     }
 
-    return $svg . $streepjes . $punten . '</svg>';
+    return $svg . $streepjes . $doelen . '</svg>';
 }
 ?>
 <!DOCTYPE html>
@@ -626,6 +754,43 @@ tr.gedimd td {
 td.getal, th.getal {
     text-align: right;
     white-space: nowrap;
+}
+
+/* Kolomkoppen waarop je kunt sorteren (Website, Status, Storingen). */
+th.sorteerbaar {
+    cursor: pointer;
+    user-select: none;
+}
+
+th.sorteerbaar:hover {
+    text-decoration: underline;
+}
+
+/* ⇅ zolang er niet op deze kolom gesorteerd is; anders ▲ of ▼. */
+.sorteer-pijl {
+    display: inline-block;
+    min-width: 12px;
+    margin-left: 3px;
+    font-size: 11px;
+    opacity: 0.55;
+}
+
+th[data-richting="op"] .sorteer-pijl,
+th[data-richting="af"] .sorteer-pijl {
+    opacity: 1;
+}
+
+/* Kop boven de grafiek, met de keuze voor de periode. */
+.grafiek-kop {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 25px 0 10px 0;
+}
+
+.grafiek-kop h2 {
+    margin: 0;
 }
 
 /* De kolom Actie: duidelijk los van het aantal storingen ervoor. */
@@ -1075,29 +1240,25 @@ input[type="text"] {
 <?php if (!$sites): ?>
 <div class="leeg">Er staan geen sites in deze categorie.</div>
 <?php else: ?>
-<table class="responsive-tabel">
+<table class="responsive-tabel" id="overzicht-tabel">
 <tr>
-    <th>Website</th>
+    <th class="sorteerbaar" data-sorteer="tekst" data-kolom="0" title="Sorteren op naam">Website<span class="sorteer-pijl">⇅</span></th>
     <th>Nu<?php echo hulpIcoon('uptime-meten', 'Online, Traag, Storing of Geblokkeerd: de uitkomst van de laatste controle.'); ?></th>
     <th class="getal">Responstijd</th>
-    <th class="getal">24 uur</th>
-    <th class="getal">7 dagen</th>
-    <th class="getal">30 dagen</th>
-    <th class="getal">1 jaar</th>
-    <th class="getal">Storingen<br><span style="font-weight: normal;">30 dagen</span></th>
+    <th class="getal">Opnameperiode<?php echo hulpIcoon('uptime-opname', 'Hoe lang de site al gemeten wordt: sinds de eerste meting of de laatste reset. Eerst in uren, na een etmaal in dagen.'); ?></th>
+    <th class="getal sorteerbaar" data-sorteer="getal" data-kolom="4" data-eerst="op" title="Sorteren op status: laagste eerst; nog een keer klikken voor hoogste eerst">Status<span class="sorteer-pijl">⇅</span><?php echo hulpIcoon('uptime-opname', 'Het uptime-percentage over de hele opnameperiode: welk deel van de metingen de site bereikbaar was. Klik op de kop om te sorteren, met de laagste status bovenaan.'); ?></th>
+    <th class="getal sorteerbaar" data-sorteer="getal" data-kolom="5" data-eerst="af" title="Sorteren op storingen: meeste eerst; nog een keer klikken voor minste eerst">Storingen<span class="sorteer-pijl">⇅</span></th>
     <th class="actie">Actie<?php echo hulpIcoon('uptime-actie', 'De knoppen zoals op een recorder. ▶ Start: de meting (weer) aanzetten en meteen één keer meten. ❚❚ Pauze: tijdelijk niet meten, 1 uur tot 3 dagen; daarna gaat de meting vanzelf verder. ■ Stop: niet meer meten, tot je zelf weer op start drukt. ↺ Reset: alle metingen, percentages en storingen van de site wissen. Bij pauze en stop blijft de historie bewaard en worden er geen e-mails verstuurd.'); ?></th>
 </tr>
 <?php foreach ($sites as $id => $s): ?>
 <?php $aan = uptimeSiteStand($s) === 'meet'; ?>
 <tr class="<?php echo $aan ? '' : 'gedimd'; ?>">
-    <td data-label="Website"><a href="<?php echo uptimePaginaUrl(['site_id' => $id, 'tab' => null]); ?>"><?php echo h($s['domein']); ?></a><?php echo $s['trefwoord'] !== '' ? ' <span class="klein" title="Er wordt gecontroleerd of dit trefwoord op de pagina staat">🔎</span>' : ''; ?></td>
+    <td data-label="Website" data-waarde="<?php echo h(mb_strtolower($s['domein'])); ?>"><a href="<?php echo uptimePaginaUrl(['site_id' => $id, 'tab' => null]); ?>"><?php echo h($s['domein']); ?></a><?php echo $s['trefwoord'] !== '' ? ' <span class="klein" title="Er wordt gecontroleerd of dit trefwoord op de pagina staat">🔎</span>' : ''; ?></td>
     <td data-label="Nu"><?php echo nuCel($s, $verouderd); ?></td>
     <td data-label="Responstijd" class="getal"><?php echo $aan && uptimeIsGoed((int) $s['status']) ? h(msTekst($s['laatste_ms'])) : '–'; ?></td>
-    <td data-label="24 uur" class="getal"><?php echo pctCel($tot24[$id] ?? null, $s['eerste_meting'], 1); ?></td>
-    <td data-label="7 dagen" class="getal"><?php echo pctCel($tot7[$id]['pct'] ?? null, $s['eerste_meting'], 7); ?></td>
-    <td data-label="30 dagen" class="getal"><?php echo pctCel($tot30[$id]['pct'] ?? null, $s['eerste_meting'], 30); ?></td>
-    <td data-label="1 jaar" class="getal"><?php echo pctCel($tot365[$id]['pct'] ?? null, $s['eerste_meting'], 365); ?></td>
-    <td data-label="Storingen (30 d)" class="getal"><?php $n = (int) ($tot30[$id]['storingen'] ?? 0); echo $n > 0 ? '<span class="rood">' . $n . '</span>' : '<span class="klein">0</span>'; ?></td>
+    <td data-label="Opnameperiode" class="getal"><?php echo !empty($s['eerste_meting']) ? h(uptimeOpnameTekst($s['eerste_meting'])) : '<span class="klein">–</span>'; ?></td>
+    <td data-label="Status" class="getal" data-waarde="<?php echo isset($totaal[$id]['pct']) && !empty($s['eerste_meting']) ? h(sprintf('%.4F', $totaal[$id]['pct'])) : ''; ?>"><?php echo statusCel($totaal[$id] ?? null, $s['eerste_meting']); ?></td>
+    <td data-label="Storingen" class="getal" data-waarde="<?php echo (int) ($totaal[$id]['storingen'] ?? 0); ?>"><?php echo storingenCel((int) ($totaal[$id]['storingen'] ?? 0)); ?></td>
     <td data-label="Actie" class="actie"><?php echo actieKnoppen($s, $id); ?></td>
 </tr>
 <?php endforeach; ?>
@@ -1135,15 +1296,14 @@ input[type="text"] {
 <?php
 $aan  = uptimeSiteStand($detail) === 'meet';
 $id   = $detailId;
-$gem  = $tot30[$id]['gem_ms'] ?? null;
+$gem  = $totaal[$id]['gem_ms'] ?? null;
 ?>
 <div class="kaartjes">
     <div class="kaartje"><div class="label">Nu</div><div class="waarde" style="font-size: 16px;"><?php echo nuCel($detail, $verouderd); ?></div></div>
-    <div class="kaartje"><div class="label">24 uur</div><div class="waarde"><?php echo pctCel($pct24, $detail['eerste_meting'], 1); ?></div></div>
-    <div class="kaartje"><div class="label">7 dagen</div><div class="waarde"><?php echo pctCel($tot7[$id]['pct'] ?? null, $detail['eerste_meting'], 7); ?></div></div>
-    <div class="kaartje"><div class="label">30 dagen</div><div class="waarde"><?php echo pctCel($tot30[$id]['pct'] ?? null, $detail['eerste_meting'], 30); ?></div></div>
-    <div class="kaartje"><div class="label">1 jaar</div><div class="waarde"><?php echo pctCel($tot365[$id]['pct'] ?? null, $detail['eerste_meting'], 365); ?></div></div>
-    <div class="kaartje"><div class="label">Gem. responstijd (30 d)</div><div class="waarde"><?php echo h(msTekst($gem)); ?></div></div>
+    <div class="kaartje"><div class="label">Opnameperiode</div><div class="waarde"><?php echo !empty($detail['eerste_meting']) ? h(uptimeOpnameTekst($detail['eerste_meting'])) : '<span class="klein">–</span>'; ?></div></div>
+    <div class="kaartje"><div class="label">Status</div><div class="waarde"><?php echo statusCel($totaal[$id] ?? null, $detail['eerste_meting']); ?></div></div>
+    <div class="kaartje"><div class="label">Storingen</div><div class="waarde"><?php echo storingenCel((int) ($totaal[$id]['storingen'] ?? 0)); ?></div></div>
+    <div class="kaartje"><div class="label">Gem. responstijd</div><div class="waarde"><?php echo h(msTekst($gem)); ?></div></div>
 </div>
 
 <div class="paneel">
@@ -1162,8 +1322,16 @@ $gem  = $tot30[$id]['gem_ms'] ?? null;
     <div class="klein">Gecontroleerd adres: <?php echo h(bepaalSiteUrl($detail)); ?></div>
 </div>
 
-<h2>Responstijd, laatste 24 uur</h2>
-<div class="grafiek-kader"><?php echo responstijdGrafiek($metingen24); ?></div>
+<div class="grafiek-kop">
+    <h2>Responstijd, <?php echo h(mb_strtolower(GRAFIEK_PERIODES[$grafiekPeriode])); ?></h2>
+    <select id="grafiek-periode" onchange="kiesGrafiek(this.value)" aria-label="Periode van de grafiek">
+        <?php foreach (GRAFIEK_PERIODES as $sleutel => $naam): ?>
+        <option value="<?php echo h($sleutel); ?>" <?php echo $sleutel === $grafiekPeriode ? 'selected' : ''; ?>><?php echo h($naam); ?></option>
+        <?php endforeach; ?>
+    </select>
+    <span class="klein"><?php echo ['24u' => 'elke meting', 'week' => 'gemiddelde per uur', 'maand' => 'gemiddelde per 3 uur', 'jaar' => 'gemiddelde per dag'][$grafiekPeriode]; ?></span>
+</div>
+<div class="grafiek-kader"><?php echo responstijdGrafiek($grafiekGegevens); ?></div>
 
 <h2>Laatste 90 dagen</h2>
 <div class="dagbalk">
@@ -1338,6 +1506,84 @@ async function slaInstellingenOp() {
     if (r.succes) {
         location.reload();
     }
+}
+
+// ------------------------------------------------------------------
+// Sorteren van het overzicht (klik op Website, Status of Storingen)
+// ------------------------------------------------------------------
+// Status: eerst de laagste (de verstoorde sites bovenaan); Storingen: eerst
+// de meeste. Nog een keer klikken draait de volgorde om. Sites zonder
+// status staan altijd onderaan. De keuze wordt in deze browser onthouden.
+var SORTEER_SLEUTEL = 'uptime_sortering';
+
+function sorteerOverzicht(kolom, richting, onthoud) {
+    var tabel = document.getElementById('overzicht-tabel');
+    if (!tabel) {
+        return;
+    }
+    var kop = tabel.querySelector('th[data-kolom="' + kolom + '"]');
+    if (!kop) {
+        return;
+    }
+    var getal = kop.dataset.sorteer === 'getal';
+    var rijen = Array.prototype.slice.call(tabel.querySelectorAll('tr')).filter(function (r) {
+        return r.querySelector('td');
+    });
+    rijen.sort(function (a, b) {
+        var wa = a.children[kolom].dataset.waarde || '';
+        var wb = b.children[kolom].dataset.waarde || '';
+        if (wa === '' || wb === '') {
+            return wa === wb ? 0 : (wa === '' ? 1 : -1); // leeg altijd onderaan
+        }
+        var uitkomst = getal ? parseFloat(wa) - parseFloat(wb) : wa.localeCompare(wb, 'nl');
+        if (uitkomst === 0) {
+            uitkomst = (a.children[0].dataset.waarde || '').localeCompare(b.children[0].dataset.waarde || '', 'nl');
+            return uitkomst;
+        }
+        return richting === 'af' ? -uitkomst : uitkomst;
+    });
+    rijen.forEach(function (r) { r.parentNode.appendChild(r); });
+    tabel.querySelectorAll('th.sorteerbaar').forEach(function (th) {
+        th.querySelector('.sorteer-pijl').textContent = th === kop ? (richting === 'af' ? '▼' : '▲') : '⇅';
+        th.dataset.richting = th === kop ? richting : '';
+    });
+    if (onthoud) {
+        try {
+            localStorage.setItem(SORTEER_SLEUTEL, JSON.stringify({ kolom: kolom, richting: richting }));
+        } catch (e) {}
+    }
+}
+
+document.querySelectorAll('#overzicht-tabel th.sorteerbaar').forEach(function (th) {
+    th.addEventListener('click', function (e) {
+        if (e.target.closest('a, .hulp-icoon')) {
+            return; // het vraagteken opent de help, niet het sorteren
+        }
+        var richting = th.dataset.richting
+            ? (th.dataset.richting === 'op' ? 'af' : 'op')
+            : (th.dataset.eerst || 'op');
+        sorteerOverzicht(parseInt(th.dataset.kolom, 10), richting, true);
+    });
+});
+
+(function () {
+    try {
+        var keuze = JSON.parse(localStorage.getItem(SORTEER_SLEUTEL) || 'null');
+        if (keuze && typeof keuze.kolom === 'number') {
+            sorteerOverzicht(keuze.kolom, keuze.richting === 'af' ? 'af' : 'op', false);
+        }
+    } catch (e) {}
+})();
+
+// Keuze van de periode van de grafiek op de pagina van een site.
+function kiesGrafiek(periode) {
+    var url = new URL(location.href);
+    if (periode === '24u') {
+        url.searchParams.delete('grafiek');
+    } else {
+        url.searchParams.set('grafiek', periode);
+    }
+    location.href = url.toString();
 }
 
 // Vraagt hoe lang de pauze duurt; geeft het aantal uren, of null bij Annuleren.

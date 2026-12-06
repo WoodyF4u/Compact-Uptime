@@ -1,11 +1,11 @@
 {
-    "versie": "1.0.4",
-    "datum": "2026-12-03",
-    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.4/uitbreiding-uptime.zip",
-    "sha256": "f4f469117a199d76fddb850d4f0ea23f97853df7586bf4ed0d6249ade926ba55",
+    "versie": "1.0.5",
+    "datum": "2026-12-06",
+    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.5/uitbreiding-uptime.zip",
+    "sha256": "99b51c68eac321eab0d53387987485ab45bdde2751114428539fbdad2dd06d7c",
     "wijzigingen": [
-        "Kolom Controle vervangen door knoppen in de kolom Actie",
-        "Start (meet meteen), pauze (1 uur tot 3 dagen), stop en reset",
-        "Pauze loopt vanzelf af; daarna meet de site weer"
+        "Kolommen Opnameperiode en Status in plaats van 24 uur, 7 dagen, 30 dagen en 1 jaar",
+        "Sorteren op Status en Storingen, zodat problemen bovenaan staan",
+        "Grafiek over de laatste 24 uur, week, maand of jaar"
     ]
 }

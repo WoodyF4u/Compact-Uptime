@@ -974,6 +974,60 @@ function uptimeTotalenPerSite(PDO $pdo, int $dagen): array
     return $totalen;
 }
 
+/**
+ * Hoe lang een site al gemeten wordt (sinds de eerste meting of de laatste
+ * reset): eerst in uren ("5 uur"), vanaf een etmaal in dagen ("3 dagen").
+ * Met $kort de korte vorm voor de monitorpagina ("5 u", "3 d").
+ */
+function uptimeOpnameTekst(?string $eersteMeting, bool $kort = false): string
+{
+    if ($eersteMeting === null || $eersteMeting === '') {
+        return '';
+    }
+    $seconden = max(0, time() - strtotime($eersteMeting));
+    if ($seconden < 3600) {
+        return $kort ? '< 1 u' : 'minder dan 1 uur';
+    }
+    if ($seconden < 86400) {
+        $uren = intdiv($seconden, 3600);
+
+        return $kort ? $uren . ' u' : $uren . ' uur';
+    }
+    $dagen = intdiv($seconden, 86400);
+
+    return $kort ? $dagen . ' d' : $dagen . ($dagen === 1 ? ' dag' : ' dagen');
+}
+
+/**
+ * Per site de cijfers over de hele opnameperiode (alles sinds de eerste
+ * meting of de laatste reset): het uptime-percentage ("status"), de
+ * gemiddelde responstijd, het aantal metingen en het aantal storingen.
+ */
+function uptimeTotalenOpname(PDO $pdo): array
+{
+    $totalen = [];
+    $stmt = $pdo->query("
+        SELECT site_id, SUM(metingen) AS metingen, SUM(storing) AS storing,
+               SUM(geblokkeerd) + SUM(onbekend) AS niet_meetellen, SUM(som_ms) AS som_ms, SUM(aantal_ms) AS aantal_ms
+        FROM uptime_dagtotalen GROUP BY site_id
+    ");
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $totalen[(int) $r['site_id']] = [
+            'pct'       => uptimePercentage((int) $r['metingen'], (int) $r['storing'], (int) $r['niet_meetellen']),
+            'gem_ms'    => (int) $r['aantal_ms'] > 0 ? (int) round($r['som_ms'] / $r['aantal_ms']) : null,
+            'metingen'  => (int) $r['metingen'],
+            'storingen' => 0,
+        ];
+    }
+    foreach ($pdo->query("SELECT site_id, COUNT(*) FROM uptime_storingen GROUP BY site_id")->fetchAll(PDO::FETCH_KEY_PAIR) as $siteId => $aantal) {
+        if (isset($totalen[(int) $siteId])) {
+            $totalen[(int) $siteId]['storingen'] = (int) $aantal;
+        }
+    }
+
+    return $totalen;
+}
+
 /** Percentage over de laatste 24 uur voor één site (uit de losse metingen). */
 function uptimeTotaal24Uur(PDO $pdo, int $siteId): ?float
 {

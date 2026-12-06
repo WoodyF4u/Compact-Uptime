@@ -249,9 +249,9 @@ th {
     <p>De knop <strong>⏰ Uptime</strong> staat rechts in de samenvattingsbalk op de monitorpagina, zodra deze uitbreiding in de map
     <code>uitbreidingen/uptime</code> staat. Op de pagina Uptime zie je:</p>
     <ul>
-        <li><strong>📊 Overzicht</strong> - per site de stand van nu, de laatste responstijd, en de uptime over 24 uur, 7 dagen,
-        30 dagen en een jaar. Klik op een site voor de details: een grafiek van de responstijd, een balk met de laatste 90 dagen
-        en alle storingen van die site.</li>
+        <li><strong>📊 Overzicht</strong> - per site de stand van nu, de laatste responstijd, de opnameperiode, de status en het aantal
+        storingen (zie <a href="#uptime-opname">Opnameperiode, status en storingen</a>). Klik op een site voor de details: een grafiek van
+        de responstijd, een balk met de laatste 90 dagen en alle storingen van die site.</li>
         <li><strong>🔴 Storingen</strong> - alle storingen, de nieuwste bovenaan, met begin, einde, duur en oorzaak.</li>
     </ul>
     <p>De controle loopt vanzelf via een cronjob (zie <a href="#uptime-cron">De cronjob</a>); je hoeft er op deze pagina niets
@@ -276,13 +276,35 @@ th {
     <p>Het <strong>uptime-percentage</strong> is het deel van de metingen waarbij de site bereikbaar was. Geblokkeerd en onbekend
     tellen niet mee: daarvan weet de monitor niet of de site voor bezoekers werkte. Het percentage wordt naar beneden afgerond, dus
     er staat nooit 100% als er een storing was. Groen is 99,9% of meer, geel 99% of meer, rood minder dan 99%.</p>
-    <p>Een percentage verschijnt pas als de site de <strong>hele periode</strong> gemeten is: "24 uur" na een dag, "7 dagen" na
-    een week, "30 dagen" na een maand en "1 jaar" na een jaar. Tot die tijd staat er een streepje; ga erop staan om te zien sinds
-    wanneer er gemeten wordt. Zo lijkt een site die net gemeten wordt niet al maanden 100% bereikbaar.</p>
     <h3>Een probleem bij de monitor zelf</h3>
     <p>Mislukt bij meer dan de helft van de sites tegelijk de meting, dan kijkt de monitor eerst of hij zelf het internet op kan.
     Lukt dat niet, dan ligt het probleem bij de server van de monitor en niet bij de sites. Die metingen tellen dan als
     <em>onbekend</em>, zonder storingen en zonder e-mails.</p>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-opname">
+    <summary><h2>Opnameperiode, status en storingen</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>In het overzicht staan per site drie cijfers die bij elkaar horen:</p>
+    <ul>
+        <li><strong>Opnameperiode</strong> - hoe lang de site al gemeten wordt: sinds de eerste meting, of sinds de laatste
+        <a href="#uptime-opnieuw">reset</a>. Het eerste etmaal in uren (<em>5 uur</em>), daarna in dagen (<em>12 dagen</em>).</li>
+        <li><strong>Status</strong> - het uptime-percentage over die hele opnameperiode: welk deel van de metingen de site bereikbaar
+        was. Ga erop staan om te zien over hoeveel metingen het gaat.</li>
+        <li><strong>Storingen</strong> - het aantal storingen in die opnameperiode.</li>
+    </ul>
+    <p>Bij een pauze of stop loopt de opnameperiode door; de tijd zonder metingen telt alleen niet mee in de status.</p>
+    <h3>Sorteren</h3>
+    <p>Klik op de kolomkop <strong>Status</strong> om de sites met de laagste status bovenaan te zetten, of op <strong>Storingen</strong>
+    voor de sites met de meeste storingen bovenaan. Nog een keer klikken draait de volgorde om; een pijltje in de kop laat zien waarop
+    gesorteerd is (⇅ betekent: hierop kun je sorteren). Met <strong>Website</strong> sorteer je weer op naam. Sites die nog niet gemeten zijn, staan altijd onderaan. De
+    monitor onthoudt je keuze in deze browser.</p>
+    <h3>De grafiek op de pagina van een site</h3>
+    <p>Boven de grafiek van de responstijd kies je de periode: <strong>laatste 24 uur</strong> (elke meting apart),
+    <strong>laatste week</strong> (gemiddelde per uur), <strong>laatste maand</strong> (gemiddelde per 3 uur) of
+    <strong>laatste jaar</strong> (gemiddelde per dag). Mislukte metingen staan als rode streepjes onderaan, geblokkeerde als gele.
+    Ga met de muis op een punt of streepje staan voor de details.</p>
     </div>
 </details>
 
@@ -327,10 +349,9 @@ th {
     <p>Met deze uitbreiding staat in de kolom <strong>Website</strong> op de monitorpagina, onder <em>Online/Offline</em> van de
     dagelijkse controle, een extra regel:</p>
     <ul>
-        <li><strong>● 99,98% · 30 d</strong> - het bolletje is de uitkomst van de laatste uptime-meting (groen, geel of rood), het
-        percentage de uptime over de laatste 30 dagen. Ga er met de muis op staan voor de details, of klik voor de pagina van die site.
-        Wordt de site nog geen 30 dagen gemeten, dan staat er de uptime over 7 dagen (<em>7 d</em>) of 24 uur (<em>24 u</em>), en in
-        het eerste etmaal <em>net begonnen</em>.</li>
+        <li><strong>● 99,98% · 5 d</strong> - het bolletje is de uitkomst van de laatste uptime-meting (groen, geel of rood), het
+        percentage de status over de opnameperiode, met die periode erachter (<em>5 u</em> is 5 uur, <em>5 d</em> is 5 dagen). Ga er met
+        de muis op staan voor de details, of klik voor de pagina van die site. In het eerste uur staat er <em>net begonnen</em>.</li>
         <li><strong>⚪ geen recente meting</strong> - er is al meer dan een kwartier niet gemeten. Meestal draait de cronjob dan niet
         (meer). Zo zie je nooit een groen bolletje dat eigenlijk verouderd is.</li>
         <li><strong>⏱️ nog geen meting</strong> - de site is nog niet gecontroleerd.</li>
@@ -376,12 +397,12 @@ th {
     <p>Na een duidelijke waarschuwing worden van die site <strong>definitief</strong> gewist:</p>
     <ul>
         <li>alle losse metingen (en daarmee de grafiek van de responstijd);</li>
-        <li>de dagtotalen, dus alle percentages (24 uur, 7 dagen, 30 dagen en 1 jaar) en de balk met de laatste 90 dagen;</li>
+        <li>de dagtotalen, dus de status, de grafiek over een maand en een jaar, en de balk met de laatste 90 dagen;</li>
         <li>alle storingen, ook een storing die nog bezig is.</li>
     </ul>
-    <p>Dit kan niet ongedaan worden gemaakt. Of de site gemeten, gepauzeerd of gestopt is, en het trefwoord, blijven zoals ze zijn.
+    <p>De opnameperiode begint daarna opnieuw. Dit kan niet ongedaan worden gemaakt. Of de site gemeten, gepauzeerd of gestopt is, en het trefwoord, blijven zoals ze zijn.
     Bij de volgende meting begint de telling opnieuw, net als bij een site die pas is toegevoegd: de percentages tonen weer een
-    streepje tot de hele periode gemeten is.</p>
+    streepje tot er gemeten is.</p>
     <div class="tip">Bij een verhuizing: druk vooraf op <strong>❚❚ Pauze</strong>, en na de verhuizing op <strong>↺ Reset</strong>
     en <strong>▶ Start</strong>. Dan krijg je tijdens de verhuizing geen storingsmails, en meten de cijfers daarna alleen de nieuwe server.</div>
     </div>
@@ -473,7 +494,7 @@ th {
     oudere metingen op. Wat <strong>altijd</strong> bewaard blijft, ook na de bewaartermijn:</p>
     <ul>
         <li>de <strong>dagtotalen</strong>: per site per dag het aantal metingen, storingen en de gemiddelde responstijd. Daaruit komen
-        de percentages over langere tijd;</li>
+        de status over de hele opnameperiode en de grafiek over een jaar;</li>
         <li>alle <strong>storingen</strong> met begin, einde en oorzaak.</li>
     </ul>
     <p>Wordt een site uit de monitor verwijderd, dan ruimt de uitbreiding binnen een dag ook de uptime-gegevens van die site op.</p>
