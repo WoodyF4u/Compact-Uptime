@@ -1,11 +1,11 @@
 {
-    "versie": "1.0.5",
-    "datum": "2026-12-06",
-    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.5/uitbreiding-uptime.zip",
-    "sha256": "99b51c68eac321eab0d53387987485ab45bdde2751114428539fbdad2dd06d7c",
+    "versie": "1.0.6",
+    "datum": "2026-12-11",
+    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.6/uitbreiding-uptime.zip",
+    "sha256": "7509de4486a9fe42f3daa7ab7147221dc15bde8f2fae4fa70a1e51acccc2f592",
     "wijzigingen": [
-        "Kolommen Opnameperiode en Status in plaats van 24 uur, 7 dagen, 30 dagen en 1 jaar",
-        "Sorteren op Status en Storingen, zodat problemen bovenaan staan",
-        "Grafiek over de laatste 24 uur, week, maand of jaar"
+        "Uitleg bij elke storingsoorzaak als pop-up, en in de e-mail",
+        "Kolom E-mail bij de storingen, testmail en de reden van een mislukte e-mail",
+        "Een mislukte e-mail wordt bij de volgende controle opnieuw geprobeerd"
     ]
 }

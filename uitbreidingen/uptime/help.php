@@ -14,6 +14,7 @@ header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 require_once MONITOR_MAP . '/config.php';
 require_once MONITOR_MAP . '/instellingen_functies.php';
+require_once __DIR__ . '/uptime_functies.php';
 ?>
 <!DOCTYPE html>
 <html lang="nl">
@@ -325,7 +326,61 @@ th {
     <p>Bij een nieuwe storing stuurt de monitor een e-mail naar het adres bij <em>Configuratie &gt; E-mail</em>, en (als dat aan
     staat) nog een als de site weer online is, met hoe lang de storing duurde. Gaan er bij één controle meer sites tegelijk mis,
     dan komen die samen in één e-mail. Tijdens een storing komen er geen herhaalde e-mails. Voor websites van anderen worden
-    standaard geen e-mails verstuurd; dat kun je aanzetten.</p>
+    standaard geen e-mails verstuurd; dat kun je aanzetten. In de e-mail staat bij elke storing ook de
+    <a href="#uptime-oorzaken">uitleg bij de oorzaak</a>.</p>
+    <p>Lukt het versturen niet, dan probeert de monitor het bij elke volgende controle opnieuw, zolang de storing duurt. Hoe je
+    nagaat of de e-mails aankomen, staat bij <a href="#uptime-mail-controle">E-mails controleren</a>.</p>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-oorzaken">
+    <summary><h2>Oorzaken van een storing</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>Bij elke storing staat de oorzaak: de foutcode die de site gaf, of wat er misging bij het opvragen. Ga in het tabblad
+    <em>Storingen</em>, op de pagina van een site of in de kolom <em>Nu</em> met de muis op de oorzaak staan voor een pop-up met
+    uitleg. Dezelfde uitleg staat hieronder bij elkaar.</p>
+    <table>
+        <tr><th style="width: 190px;">Oorzaak</th><th>Wat het betekent</th></tr>
+        <?php
+        $oorzaken = [
+            [UPTIME_FOUT_DNS, 0], [UPTIME_FOUT_VERBINDING, 0], [UPTIME_FOUT_TIMEOUT, 0], [UPTIME_FOUT_CERTIFICAAT, 0],
+            [UPTIME_FOUT_HTTP, 500], [UPTIME_FOUT_HTTP, 502], [UPTIME_FOUT_HTTP, 503], [UPTIME_FOUT_HTTP, 504],
+            [UPTIME_FOUT_HTTP, 508], [UPTIME_FOUT_HTTP, 520], [UPTIME_FOUT_HTTP, 403], [UPTIME_FOUT_HTTP, 404],
+            [UPTIME_FOUT_HTTP, 401], [UPTIME_FOUT_TREFWOORD, 0], [UPTIME_FOUT_OMLEIDINGEN, 0], [UPTIME_FOUT_BLOKKADE, 0],
+        ];
+        foreach ($oorzaken as [$soort, $code]):
+            $naam = $soort === UPTIME_FOUT_HTTP ? ($code === 520 ? 'HTTP 520 tot 530' : 'HTTP ' . $code) : uptimeFoutTekst($soort, 0);
+            $uitleg = preg_replace('/^HTTP \d+: /', '', uptimeFoutUitleg($soort, $code));
+        ?>
+        <tr><td><strong><?php echo htmlspecialchars($naam, ENT_QUOTES, 'UTF-8'); ?></strong></td><td><?php echo htmlspecialchars($uitleg, ENT_QUOTES, 'UTF-8'); ?></td></tr>
+        <?php endforeach; ?>
+    </table>
+    </div>
+</details>
+
+<details class="hoofdstuk" id="uptime-mail-controle">
+    <summary><h2>E-mails controleren</h2></summary>
+    <div class="hoofdstuk-inhoud">
+    <p>In het tabblad <em>Storingen</em> laat de kolom <strong>E-mail</strong> per storing zien of er gemaild is:</p>
+    <ul>
+        <li><span class="groen">✓</span> <strong>begin</strong> / <strong>herstel</strong> - de e-mail bij het begin of bij het herstel
+        is verstuurd;</li>
+        <li><span class="geel">⏳</span> <strong>begin</strong> - de e-mail is nog niet gelukt; bij de volgende controle volgt een nieuwe
+        poging;</li>
+        <li><span class="rood">✗</span> - er is geen e-mail verstuurd;</li>
+        <li><strong>uit</strong> - e-mails staan uit voor deze site (Instellingen).</li>
+    </ul>
+    <p>Bij <strong>⚙️ Instellingen</strong> staat hoe de laatste e-mail ging, met de reden als het mislukte. Met
+    <strong>✉ Testmail versturen</strong> stuur je een korte e-mail naar het adres bij <em>Configuratie &gt; E-mail</em>.</p>
+    <h3>Komt er geen e-mail?</h3>
+    <ul>
+        <li><strong>Lukt de testmail niet</strong>: controleer het e-mailadres bij Configuratie, en of de server e-mail mag
+        versturen (de melding geeft de reden). Kijk ook in de map met ongewenste e-mail.</li>
+        <li><strong>Lukt de testmail wel, maar komen e-mails bij een storing niet</strong>: de cronjob verstuurt die. Draait de
+        cronjob via PHP op de commandoregel, dan gebruikt PHP daar soms andere instellingen, waarin e-mail niet werkt. Gebruik dan
+        voor de cronjob de opdracht met <code>wget</code> of <code>curl</code> (zie Instellingen): die verstuurt e-mail op dezelfde
+        manier als deze pagina en als de monitor zelf.</li>
+    </ul>
     </div>
 </details>
 

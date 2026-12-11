@@ -50,6 +50,12 @@ $cronOpdrachten = [
 $laatsteRun     = (string) haalInstelling($pdo, 'uptime_laatste_run', '');
 $verouderd      = uptimeControleVerouderd($pdo);
 
+// De laatste e-mailpoging, voor de waarschuwing bovenaan en bij Instellingen.
+$laatsteMail      = uptimeLaatsteMail($pdo);
+$laatsteMailTekst = $laatsteMail === null ? 'Er is nog geen e-mail verstuurd.'
+    : 'Laatste e-mail: ' . datumTijd($laatsteMail['tijd']) . ($laatsteMail['ok'] ? ' - verstuurd' : ' - mislukt')
+        . (($laatsteMail['via'] ?? '') === 'cli' ? ' (door de cronjob via de commandoregel)' : ' (via de website)') . '. ' . $laatsteMail['tekst'];
+
 function h($tekst): string
 {
     return htmlspecialchars((string) $tekst, ENT_QUOTES, 'UTF-8');
@@ -129,6 +135,53 @@ function storingenCel(int $aantal): string
     return $aantal > 0 ? '<span class="rood">' . $aantal . '</span>' : '<span class="klein">0</span>';
 }
 
+/**
+ * De oorzaak van een storing, met een pop-up die uitlegt wat die oorzaak
+ * betekent (zie uptimeFoutUitleg()). Ook met het toetsenbord te openen.
+ */
+function oorzaakHtml(string $oorzaak, int $fouttype, int $http): string
+{
+    $uitleg = uptimeFoutUitleg($fouttype, $http);
+    if ($uitleg === '') {
+        return h($oorzaak);
+    }
+
+    return '<span class="oorzaak-uitleg" tabindex="0" data-uitleg="' . h($uitleg) . '">' . h($oorzaak) . '</span>';
+}
+
+/**
+ * Of er over een storing gemaild is: bij het begin, en (als hij voorbij is)
+ * bij het herstel. ✓ verstuurd, ✗ niet verstuurd, ⏳ nog niet gelukt (bij
+ * de volgende controle volgt een nieuwe poging).
+ */
+function mailCel(array $st, string $categorie, array $inst): string
+{
+    if (!$inst['mail']) {
+        return '<span class="klein" title="E-mails bij een storing staan uit (Instellingen).">uit</span>';
+    }
+    if ($categorie === 'anderen' && !$inst['mail_anderen']) {
+        return '<span class="klein" title="E-mails voor websites van anderen staan uit (Instellingen).">uit</span>';
+    }
+    $teken = function (bool $ok, string $wat, string $titel, bool $wacht = false): string {
+        $icoon = $ok ? '<span class="groen">✓</span>' : ($wacht ? '<span class="geel">⏳</span>' : '<span class="rood">✗</span>');
+
+        return '<span title="' . h($titel) . '">' . $icoon . ' ' . $wat . '</span>';
+    };
+    $begin = (bool) $st['gemaild_begin'];
+    $html = $teken($begin, 'begin', $begin
+        ? 'De e-mail over het begin van deze storing is verstuurd.'
+        : ($st['einde'] ? 'Over het begin van deze storing is geen e-mail verstuurd.' : 'De e-mail over deze storing is nog niet gelukt; bij de volgende controle volgt een nieuwe poging.'),
+        !$begin && !$st['einde']);
+    if ($st['einde']) {
+        $herstel = (bool) $st['gemaild_einde'];
+        if ($herstel || ($begin && $inst['mail_herstel'])) {
+            $html .= ' · ' . $teken($herstel, 'herstel', $herstel ? 'De e-mail "weer online" is verstuurd.' : 'De e-mail "weer online" is (nog) niet verstuurd.');
+        }
+    }
+
+    return '<span class="mail-cel">' . $html . '</span>';
+}
+
 /** Het bolletje met de huidige stand van een site. */
 function nuCel(array $site, bool $verouderd): string
 {
@@ -149,7 +202,7 @@ function nuCel(array $site, bool $verouderd): string
         . ($site['status_sinds'] ? '. Zo sinds ' . datumTijd($site['status_sinds']) : '') . '.';
     $html = '<span class="' . ($oud ? 'klein' : $info['klasse']) . '" title="' . h($titel) . '">' . $info['icoon'] . ' ' . h($info['tekst']) . '</span>';
     if ($status === UPTIME_STORING || $status === UPTIME_GEBLOKKEERD) {
-        $html .= '<div class="klein">' . h(uptimeFoutTekst((int) $site['laatste_fouttype'], (int) $site['laatste_http'])) . '</div>';
+        $html .= '<div class="klein">' . oorzaakHtml(uptimeFoutTekst((int) $site['laatste_fouttype'], (int) $site['laatste_http']), (int) $site['laatste_fouttype'], (int) $site['laatste_http']) . '</div>';
     }
     if ($status === UPTIME_STORING && $site['storing_sinds']) {
         $html .= '<div class="klein">Sinds ' . h(datumTijd($site['storing_sinds'])) . '</div>';
@@ -217,7 +270,7 @@ if ($gemetenSites) {
 
 if ($detail === null) {
     $stmt = $pdo->prepare("
-        SELECT st.*, s.domein FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
+        SELECT st.*, s.domein, s.categorie FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
         WHERE s.categorie = ? ORDER BY st.begin DESC LIMIT 200
     ");
     $stmt->execute([$categorie]);
@@ -793,6 +846,49 @@ th[data-richting="af"] .sorteer-pijl {
     margin: 0;
 }
 
+/* Oorzaak van een storing: met de muis erop (of met Tab erheen) verschijnt
+   een pop-up met uitleg. */
+.oorzaak-uitleg {
+    position: relative;
+    border-bottom: 1px dotted currentColor;
+    cursor: help;
+}
+
+.oorzaak-uitleg::after {
+    content: attr(data-uitleg);
+    position: absolute;
+    left: 0;
+    top: calc(100% + 6px);
+    z-index: 50;
+    width: 360px;
+    max-width: 70vw;
+    padding: 9px 11px;
+    border: 1px solid var(--thema-rand);
+    border-radius: 6px;
+    background: var(--thema-kader-bg);
+    color: var(--thema-tekst);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+    font-size: 12px;
+    font-weight: normal;
+    line-height: 1.45;
+    white-space: normal;
+    text-align: left;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.12s;
+    pointer-events: none;
+}
+
+.oorzaak-uitleg:hover::after,
+.oorzaak-uitleg:focus::after {
+    visibility: visible;
+    opacity: 1;
+}
+
+.mail-cel {
+    white-space: nowrap;
+}
+
 /* De kolom Actie: duidelijk los van het aantal storingen ervoor. */
 td.actie, th.actie {
     padding-left: 28px;
@@ -1126,6 +1222,12 @@ input[type="text"] {
     Stel een cronjob in die elke 5 minuten draait (zie <a href="#" onclick="toonInstellingen(); return false;">Instellingen</a>), anders worden storingen niet opgemerkt.<?php echo hulpIcoon('uptime-cron', 'De cronjob voert elke 5 minuten de controle uit. Zonder cronjob wordt er niet gemeten.'); ?></div>
 <?php endif; ?>
 
+<?php if ($laatsteMail !== null && !$laatsteMail['ok']): ?>
+<div class="uitleg fout">✉ De laatste e-mail over een storing kon niet worden verstuurd (<?php echo h(datumTijd($laatsteMail['tijd'])); ?>): <?php echo h($laatsteMail['tekst']); ?>
+    <?php if (($laatsteMail['via'] ?? '') === 'cli'): ?>Hij werd verstuurd door de cronjob via PHP op de commandoregel. Lukt de <a href="#" onclick="toonInstellingen(); return false;">testmail</a> vanaf deze pagina wel, gebruik dan voor de cronjob de opdracht met wget of curl (zie Instellingen): die verstuurt e-mail op dezelfde manier als deze pagina.<?php endif; ?>
+    <?php echo hulpIcoon('uptime-mail-controle', 'Waarom een e-mail niet aankomt, en hoe je dat nagaat met de testmail.'); ?></div>
+<?php endif; ?>
+
 <?php if ($detail === null && $aantalGeblokkeerd > 0): ?>
 <div class="uitleg waarschuwing">⚠️ <?php echo $aantalGeblokkeerd; ?> site(s) houden de monitor tegen met een firewall of beveiligingsdienst. Dat is geen storing, maar zo kan de monitor die site(s) niet controleren. Zet het IP-adres van de monitorserver op de uitzonderingslijst van die site(s), bijvoorbeeld in Admin Tools.<?php echo hulpIcoon('uptime-geblokkeerd', 'Wat Geblokkeerd betekent en hoe je de monitor op een uitzonderingslijst zet.'); ?></div>
 <?php endif; ?>
@@ -1205,6 +1307,11 @@ input[type="text"] {
         <label for="inst-mail-anderen">Ook e-mails sturen voor <strong>websites van anderen</strong></label>
     </div>
     <div class="regel">
+        <button type="button" class="knop knop-klein" id="knop-testmail" onclick="verstuurTestmail()">✉ Testmail versturen</button>
+        <span class="klein" id="laatste-mail"><?php echo h($laatsteMailTekst); ?></span>
+        <?php echo hulpIcoon('uptime-mail-controle', 'Met de testmail ga je na of e-mails vanuit de uitbreiding aankomen. Naast de knop staat hoe de laatste e-mail ging, en of die via de cronjob of via deze pagina verstuurd is.'); ?>
+    </div>
+    <div class="regel">
         <button type="button" class="knop opslaan" onclick="slaInstellingenOp()">Opslaan</button>
     </div>
     <hr style="border: none; border-top: 1px solid var(--thema-rand); margin: 12px 0;">
@@ -1276,7 +1383,8 @@ input[type="text"] {
     <th>Begin</th>
     <th>Einde</th>
     <th>Duur</th>
-    <th>Oorzaak</th>
+    <th>Oorzaak<?php echo hulpIcoon('uptime-oorzaken', 'Ga met de muis op een oorzaak staan voor uitleg: wat de foutcode betekent, wat er meestal achter zit, en waar je kunt kijken.'); ?></th>
+    <th>E-mail<?php echo hulpIcoon('uptime-mail-controle', 'Of er een e-mail is verstuurd bij het begin van de storing en bij het herstel. ✓ verstuurd, ✗ niet verstuurd, ⏳ nog niet gelukt (bij de volgende controle volgt een nieuwe poging).'); ?></th>
 </tr>
 <?php foreach ($storingen as $st): ?>
 <tr>
@@ -1284,7 +1392,8 @@ input[type="text"] {
     <td data-label="Begin"><?php echo h(datumTijd($st['begin'])); ?></td>
     <td data-label="Einde"><?php echo $st['einde'] ? h(datumTijd($st['einde'])) : '<span class="rood"><strong>Nog bezig</strong></span>'; ?></td>
     <td data-label="Duur"><?php echo h(uptimeDuurTekst(($st['einde'] ? strtotime($st['einde']) : time()) - strtotime($st['begin']))); ?></td>
-    <td data-label="Oorzaak"><?php echo h($st['oorzaak']); ?></td>
+    <td data-label="Oorzaak"><?php echo oorzaakHtml($st['oorzaak'], (int) $st['fouttype'], (int) $st['http_code']); ?></td>
+    <td data-label="E-mail"><?php echo mailCel($st, (string) ($st['categorie'] ?? $detail['categorie'] ?? 'eigen'), $inst); ?></td>
 </tr>
 <?php endforeach; ?>
 </table>
@@ -1355,14 +1464,16 @@ $gem  = $totaal[$id]['gem_ms'] ?? null;
     <th>Begin</th>
     <th>Einde</th>
     <th>Duur</th>
-    <th>Oorzaak</th>
+    <th>Oorzaak<?php echo hulpIcoon('uptime-oorzaken', 'Ga met de muis op een oorzaak staan voor uitleg: wat de foutcode betekent, wat er meestal achter zit, en waar je kunt kijken.'); ?></th>
+    <th>E-mail<?php echo hulpIcoon('uptime-mail-controle', 'Of er een e-mail is verstuurd bij het begin van de storing en bij het herstel. ✓ verstuurd, ✗ niet verstuurd, ⏳ nog niet gelukt (bij de volgende controle volgt een nieuwe poging).'); ?></th>
 </tr>
 <?php foreach ($storingen as $st): ?>
 <tr>
     <td data-label="Begin"><?php echo h(datumTijd($st['begin'])); ?></td>
     <td data-label="Einde"><?php echo $st['einde'] ? h(datumTijd($st['einde'])) : '<span class="rood"><strong>Nog bezig</strong></span>'; ?></td>
     <td data-label="Duur"><?php echo h(uptimeDuurTekst(($st['einde'] ? strtotime($st['einde']) : time()) - strtotime($st['begin']))); ?></td>
-    <td data-label="Oorzaak"><?php echo h($st['oorzaak']); ?></td>
+    <td data-label="Oorzaak"><?php echo oorzaakHtml($st['oorzaak'], (int) $st['fouttype'], (int) $st['http_code']); ?></td>
+    <td data-label="E-mail"><?php echo mailCel($st, (string) ($st['categorie'] ?? $detail['categorie'] ?? 'eigen'), $inst); ?></td>
 </tr>
 <?php endforeach; ?>
 </table>
@@ -1469,6 +1580,18 @@ async function wisHistorie(knop, siteId, domein) {
         return;
     }
     await meld('✅ De historie van ' + domein + ' is gewist.');
+    location.reload();
+}
+
+// Een testmail versturen naar het adres bij Configuratie > E-mail.
+async function verstuurTestmail() {
+    var knop = document.getElementById('knop-testmail');
+    knop.disabled = true;
+    var r = await stuur('testmail', {});
+    knop.disabled = false;
+    await meld(r.succes
+        ? '✅ ' + r.bericht + '\n\nKomt hij niet binnen? Kijk dan ook in de map met ongewenste e-mail.'
+        : '❌ De testmail is niet verstuurd: ' + (r.foutmelding || 'onbekende fout'));
     location.reload();
 }
 

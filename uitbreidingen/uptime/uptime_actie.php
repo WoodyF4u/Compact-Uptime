@@ -8,6 +8,7 @@
 //   site             site_id, trefwoord        - het trefwoord van een site
 //   stand            site_id, stand, uren      - ▶ meten (en meteen één meting), ⏸ pauze (1/4/24/72 uur) of ⏹ stop
 //   wis_historie     site_id                   - alle metingen en storingen van één site wissen (opnieuw beginnen)
+//   testmail         -                         - een testmail versturen naar het adres bij Configuratie > E-mail
 //   useragent_test   -                         - alle sites met beide user-agents opvragen en vergelijken
 //   zelf_controle    opnieuw                   - is er een nieuwere versie van deze uitbreiding?
 //   zelf_bijwerken   -                         - deze uitbreiding bijwerken vanaf GitHub
@@ -129,6 +130,10 @@ try {
                 $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$slot]);
             }
             antwoord(['succes' => true, 'bericht' => 'De historie is gewist.']);
+
+        case 'testmail':
+            $r = uptimeVerstuurTestmail($pdo);
+            antwoord(['succes' => $r['ok'], 'bericht' => $r['tekst'], 'foutmelding' => $r['ok'] ? '' : $r['tekst']]);
 
         case 'useragent_test':
             antwoord(['succes' => true, 'rijen' => array_map(function ($r) {

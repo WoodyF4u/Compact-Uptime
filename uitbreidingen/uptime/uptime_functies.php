@@ -259,6 +259,97 @@ function uptimeFoutTekst(int $fouttype, int $http = 0): string
 }
 
 /**
+ * Uitleg in gewone taal bij de oorzaak van een storing of blokkade: wat de
+ * foutcode betekent, wat er meestal achter zit, en waar je kunt kijken.
+ * Wordt getoond als pop-up bij de oorzaak, en staat ook in de e-mail.
+ */
+function uptimeFoutUitleg(int $fouttype, int $http = 0): string
+{
+    switch ($fouttype) {
+        case UPTIME_FOUT_DNS:
+            return 'De domeinnaam verwees nergens naartoe. Meestal is het domein verlopen, kloppen de DNS-instellingen niet '
+                . '(bijvoorbeeld kort na een verhuizing), of waren de DNS-servers van het domein even onbereikbaar.';
+        case UPTIME_FOUT_VERBINDING:
+            return 'De server reageerde helemaal niet. Hij lag eruit of werd herstart, een firewall weigerde de verbinding, '
+                . 'of het domein wijst naar een verkeerd IP-adres.';
+        case UPTIME_FOUT_TIMEOUT:
+            return 'De server nam de verbinding aan, maar maakte de pagina niet op tijd. Meestal door overbelasting, een trage '
+                . 'database of een vastgelopen proces.';
+        case UPTIME_FOUT_CERTIFICAAT:
+            return 'Het beveiligingscertificaat is verlopen, hoort bij een andere domeinnaam, of is niet compleet geïnstalleerd. '
+                . 'Bezoekers krijgen dan een waarschuwing in de browser. Vernieuw of herstel het certificaat in het hostingpaneel.';
+        case UPTIME_FOUT_TREFWOORD:
+            return 'De pagina kwam wel binnen, maar het ingestelde trefwoord stond er niet op. Waarschijnlijk was het een '
+                . 'foutpagina, een lege pagina of een andere site.';
+        case UPTIME_FOUT_OMLEIDINGEN:
+            return 'De site bleef doorverwijzen (een lus). Vaak door tegenstrijdige regels voor http/https of met/zonder www, '
+                . 'in .htaccess of in de instellingen van de site.';
+        case UPTIME_FOUT_BLOKKADE:
+            return 'Een firewall of beveiligingsdienst hield de monitor tegen en toonde een controlepagina in plaats van de site. '
+                . 'Voor bezoekers werkt de site meestal gewoon. Zet het IP-adres van de monitorserver op de uitzonderingslijst, '
+                . 'bijvoorbeeld in Admin Tools.';
+        case UPTIME_FOUT_HTTP:
+            break;
+        default:
+            return '';
+    }
+
+    switch ($http) {
+        case 401:
+            return 'HTTP 401: de site vraagt om een wachtwoord (bijvoorbeeld een beveiligde map). Bij zo\'n site kun je de '
+                . 'meting beter stoppen.';
+        case 403:
+            return 'HTTP 403: de server weigert de pagina. Mogelijke oorzaken: verkeerde bestandsrechten, een regel in .htaccess, '
+                . 'of een beveiliging die de monitor tegenhoudt (zet dan het IP-adres van de monitor op de uitzonderingslijst, '
+                . 'bijvoorbeeld in Admin Tools).';
+        case 404:
+        case 410:
+            return 'HTTP ' . $http . ': de homepage bestaat niet op dit adres. Controleer de URL-submap van de site, of het domein '
+                . 'naar de juiste map of server wijst (bijvoorbeeld na een verhuizing).';
+        case 500:
+            return 'HTTP 500: interne serverfout. De server kon de pagina niet maken, meestal door een fout in PHP: een kapotte of '
+                . 'net bijgewerkte extensie, een fout in .htaccess, een te lage geheugenlimiet of een databaseprobleem. Het '
+                . 'foutlogboek van de hosting vertelt meestal precies wat er misging.';
+        case 501:
+            return 'HTTP 501: de server ondersteunt dit soort verzoek niet. Dat wijst op een probleem in de configuratie van de '
+                . 'webserver of een beveiligingsregel.';
+        case 502:
+            return 'HTTP 502: bad gateway. De webserver kreeg geen goed antwoord van het onderdeel dat PHP uitvoert, of van een '
+                . 'tussenliggende server. Meestal kortdurend: PHP liep vast of werd herstart, of de server was overbelast. Komt '
+                . 'het vaak terug, meld het dan bij de hostingpartij.';
+        case 503:
+            return 'HTTP 503: dienst tijdelijk niet beschikbaar. De server was overbelast of in onderhoud. Joomla geeft deze code '
+                . 'ook als de site offline staat (Algemene instellingen), en sommige firewalls gebruiken hem bij het weigeren '
+                . 'van verzoeken.';
+        case 504:
+            return 'HTTP 504: gateway time-out. Een tussenliggende server of PHP deed er te lang over. Vaak een trage database, '
+                . 'een zware pagina of overbelasting.';
+        case 507:
+            return 'HTTP 507: onvoldoende opslagruimte op de server. Kijk in het hostingpaneel of de schijfruimte van het '
+                . 'pakket vol is.';
+        case 508:
+            return 'HTTP 508: limiet van het hostingaccount bereikt. Officieel betekent 508 "lus gedetecteerd", maar op veel '
+                . 'gedeelde hostingpakketten betekent het dat de site even te veel tegelijk deed: te veel gelijktijdige '
+                . 'processen, CPU of geheugen. Vaak door veel bezoekers of bots tegelijk, een zware taak of een cronjob. '
+                . 'Kortdurend is dat meestal onschuldig; komt het vaak voor, kijk dan in het hostingpaneel naar het gebruik '
+                . 'van het account, of vraag de hostingpartij om meer ruimte.';
+    }
+    if ($http >= 520 && $http <= 530) {
+        return 'HTTP ' . $http . ': een tussenliggende dienst (zoals een beveiligingsdienst of een netwerk voor snelle levering) '
+            . 'kon geen goed antwoord krijgen van de eigen server van de site. Die server lag eruit, was te traag, of weigerde '
+            . 'de verbinding.';
+    }
+    if ($http >= 500) {
+        return 'HTTP ' . $http . ': een fout op de server zelf. Het foutlogboek van de hosting vertelt meestal meer.';
+    }
+    if ($http >= 400) {
+        return 'HTTP ' . $http . ': de site weigerde het verzoek.';
+    }
+
+    return 'De site gaf geen geldig antwoord.';
+}
+
+/**
  * Alle sites die nu gemeten worden (of, met $ookUit, ook de gepauzeerde en
  * gestopte), met de uptime-gegevens erbij. Een pauze die voorbij is, telt
  * weer als meten.
@@ -589,8 +680,6 @@ function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie, ?int $all
     }
 
     // 4. Opslaan en storingen bijhouden.
-    $nieuweStoringen = [];
-    $herstellingen   = [];
     $meting = $pdo->prepare("INSERT IGNORE INTO uptime_metingen (site_id, tijdstip, status, http_code, responstijd_ms, fouttype) VALUES (?, ?, ?, ?, ?, ?)");
     $pdo->prepare("INSERT IGNORE INTO uptime_sites (site_id) SELECT id FROM sites")->execute();
 
@@ -619,7 +708,6 @@ function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie, ?int $all
         $teller   = (int) ($site['fout_teller'] ?? 0);
         $openId   = $site['open_storing_id'] !== null ? (int) $site['open_storing_id'] : 0;
         $sinds    = $site['storing_sinds'];
-        $magMail  = $site['categorie'] !== 'anderen' || $inst['mail_anderen'];
 
         if ($u['status'] === UPTIME_STORING) {
             $teller = min(255, $teller + 1);
@@ -632,30 +720,13 @@ function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie, ?int $all
                 $pdo->prepare("INSERT INTO uptime_storingen (site_id, begin, fouttype, http_code, oorzaak) VALUES (?, ?, ?, ?, ?)")
                     ->execute([$id, $sinds, $u['fouttype'], $u['http'], uptimeFoutTekst($u['fouttype'], $u['http'])]);
                 $velden['open_storing_id'] = (int) $pdo->lastInsertId();
-                if ($inst['mail'] && $magMail) {
-                    $nieuweStoringen[] = [
-                        'storing_id' => $velden['open_storing_id'],
-                        'domein'     => $site['domein'],
-                        'begin'      => $sinds,
-                        'oorzaak'    => uptimeFoutTekst($u['fouttype'], $u['http']),
-                    ];
-                }
             }
         } elseif ($u['status'] === UPTIME_OK || $u['status'] === UPTIME_TRAAG) {
             $velden['fout_teller']   = 0;
             $velden['storing_sinds'] = null;
             if ($openId > 0) {
-                $herstel = uptimeSluitStoring($pdo, $openId, $tijdTekst);
+                uptimeSluitStoring($pdo, $openId, $tijdTekst);
                 $velden['open_storing_id'] = null;
-                if ($herstel !== null && $herstel['gemaild_begin'] && $inst['mail_herstel'] && $magMail) {
-                    $herstellingen[] = [
-                        'storing_id' => $openId,
-                        'domein'     => $site['domein'],
-                        'begin'      => $herstel['begin'],
-                        'duur'       => uptimeDuurTekst($tijd - strtotime($herstel['begin'])),
-                        'oorzaak'    => $herstel['oorzaak'],
-                    ];
-                }
             }
         }
         // Geblokkeerd of onbekend: de teller en een lopende storing blijven zoals ze zijn.
@@ -663,7 +734,10 @@ function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie, ?int $all
         uptimeWerkSiteBij($pdo, $id, $velden);
     }
 
-    // 5. E-mail (één bericht voor deze hele controle).
+    // 5. E-mail (één bericht voor deze hele controle). Wat nog niet gemaild
+    //    is, komt uit de database: zo krijgt een mail die eerder mislukte
+    //    bij de volgende controle vanzelf een nieuwe kans.
+    [$nieuweStoringen, $herstellingen] = uptimeMailWachtrij($pdo, $inst);
     $mailTekst = '';
     if ($nieuweStoringen || $herstellingen) {
         $mailTekst = uptimeVerstuurMail($pdo, $nieuweStoringen, $herstellingen);
@@ -1072,16 +1146,123 @@ function uptimeControleVerouderd(PDO $pdo): bool
 }
 
 /**
+ * Wat er nog gemaild moet worden:
+ *  - storingen die nog bezig zijn en waarover nog geen e-mail is verstuurd;
+ *  - storingen die voorbij zijn, waarvan de begin-mail wel verstuurd is
+ *    maar de herstelmail nog niet (hooguit een etmaal terug).
+ * Websites van anderen alleen als dat bij Instellingen aan staat.
+ */
+function uptimeMailWachtrij(PDO $pdo, array $inst): array
+{
+    $storingen = [];
+    $herstellingen = [];
+    if (!$inst['mail']) {
+        return [$storingen, $herstellingen];
+    }
+    $categorie = $inst['mail_anderen'] ? '' : " AND s.categorie <> 'anderen'";
+
+    $rijen = $pdo->query("
+        SELECT st.id, st.begin, st.fouttype, st.http_code, st.oorzaak, s.domein
+        FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
+        WHERE st.einde IS NULL AND st.gemaild_begin = 0 $categorie
+        ORDER BY st.begin
+    ")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($rijen as $r) {
+        $storingen[] = [
+            'storing_id' => (int) $r['id'],
+            'domein'     => $r['domein'],
+            'begin'      => $r['begin'],
+            'oorzaak'    => $r['oorzaak'],
+            'uitleg'     => uptimeFoutUitleg((int) $r['fouttype'], (int) $r['http_code']),
+        ];
+    }
+
+    if ($inst['mail_herstel']) {
+        $stmt = $pdo->prepare("
+            SELECT st.id, st.begin, st.einde, st.oorzaak, s.domein
+            FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
+            WHERE st.einde IS NOT NULL AND st.einde >= ? AND st.gemaild_begin = 1 AND st.gemaild_einde = 0 $categorie
+            ORDER BY st.einde
+        ");
+        $stmt->execute([date('Y-m-d H:i:s', time() - 86400)]);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $herstellingen[] = [
+                'storing_id' => (int) $r['id'],
+                'domein'     => $r['domein'],
+                'begin'      => $r['begin'],
+                'duur'       => uptimeDuurTekst(strtotime($r['einde']) - strtotime($r['begin'])),
+                'oorzaak'    => $r['oorzaak'],
+            ];
+        }
+    }
+
+    return [$storingen, $herstellingen];
+}
+
+/**
+ * Verstuurt één e-mail (HTML) naar het adres bij Configuratie > E-mail, op
+ * dezelfde manier als de monitor zelf. Bewaart de uitkomst als "laatste
+ * e-mail" (tijd, gelukt, reden, en of het via de cronjob op de
+ * commandoregel of via de website ging), zodat de pagina kan laten zien
+ * waarom een e-mail niet aankwam.
+ */
+function uptimeMailVersturen(PDO $pdo, string $onderwerp, string $inhoud): array
+{
+    $naar = trim((string) haalInstelling($pdo, 'notificatie_email', ''));
+    if ($naar === '' || !filter_var($naar, FILTER_VALIDATE_EMAIL)) {
+        $uitkomst = ['ok' => false, 'tekst' => 'Er is geen (geldig) e-mailadres ingesteld bij Configuratie > E-mail.'];
+    } elseif (!function_exists('mail')) {
+        $uitkomst = ['ok' => false, 'tekst' => 'De functie mail() is op deze server uitgeschakeld.'];
+    } else {
+        $afzenderNaam = trim((string) haalInstelling($pdo, 'email_afzendernaam', '')) ?: 'Mijn Websites Monitor';
+        $headers  = "MIME-Version: 1.0\r\n";
+        $headers .= "Content-Type: text/html; charset=utf-8\r\n";
+        $headers .= "Content-Transfer-Encoding: 8bit\r\n";
+        $headers .= 'From: ' . mb_encode_mimeheader($afzenderNaam, 'UTF-8', 'B') . " <$naar>\r\n";
+
+        error_clear_last();
+        $gelukt = @mail($naar, mb_encode_mimeheader($onderwerp, 'UTF-8', 'B'), $inhoud, $headers);
+        if ($gelukt) {
+            $uitkomst = ['ok' => true, 'tekst' => "Verstuurd naar $naar."];
+        } else {
+            $fout = error_get_last();
+            $uitkomst = ['ok' => false, 'tekst' => 'De server weigerde de e-mail te versturen'
+                . (!empty($fout['message']) ? ': ' . mb_substr(strip_tags($fout['message']), 0, 200) : '') . '.'];
+        }
+    }
+
+    $uitkomst['via']  = PHP_SAPI === 'cli' ? 'cli' : 'web';
+    $uitkomst['tijd'] = date('Y-m-d H:i:s');
+    slaInstellingOp($pdo, 'uptime_laatste_mail', mb_substr((string) json_encode($uitkomst, JSON_UNESCAPED_UNICODE), 0, 480));
+
+    return $uitkomst;
+}
+
+/** De laatst bewaarde mailpoging (zie uptimeMailVersturen()), of null. */
+function uptimeLaatsteMail(PDO $pdo): ?array
+{
+    $m = json_decode((string) haalInstelling($pdo, 'uptime_laatste_mail', ''), true);
+
+    return is_array($m) && isset($m['ok'], $m['tijd']) ? $m : null;
+}
+
+/** Een korte testmail, om na te gaan of e-mails vanuit de uitbreiding aankomen. */
+function uptimeVerstuurTestmail(PDO $pdo): array
+{
+    $inhoud = '<!DOCTYPE html><html><body style="font-family: Arial, sans-serif; font-size: 14px; color: #222222;">'
+        . '<p><strong>⏱️ Uptime: testmail</strong></p>'
+        . '<p>Deze e-mail is verstuurd vanuit de uitbreiding Uptime van de monitor, op ' . date('d-m-Y H:i') . '. '
+        . 'Komt hij aan, dan werken de e-mails bij een storing en bij herstel op dezelfde manier.</p></body></html>';
+
+    return uptimeMailVersturen($pdo, '⏱️ Uptime: testmail', $inhoud);
+}
+
+/**
  * Eén e-mail met de nieuwe storingen en de herstelde sites van deze
  * controle, naar het adres bij Configuratie > E-mail van de monitor.
  */
 function uptimeVerstuurMail(PDO $pdo, array $storingen, array $herstellingen): string
 {
-    $naar = trim((string) haalInstelling($pdo, 'notificatie_email', ''));
-    if ($naar === '' || !filter_var($naar, FILTER_VALIDATE_EMAIL)) {
-        return 'Geen e-mail verstuurd: er is geen e-mailadres ingesteld bij Configuratie > E-mail.';
-    }
-
     $h = function ($tekst): string {
         return htmlspecialchars((string) $tekst, ENT_QUOTES, 'UTF-8');
     };
@@ -1096,14 +1277,16 @@ function uptimeVerstuurMail(PDO $pdo, array $storingen, array $herstellingen): s
             . '<tr><td style="padding: 0 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">';
         foreach ($rijen as $r) {
             $html .= '<tr><td style="padding: 6px 0; border-bottom: 1px solid #eeeeee;"><strong>' . $h($r[0]) . '</strong><br>'
-                . '<span style="color: #555555; font-size: 13px;">' . $h($r[1]) . '</span></td></tr>';
+                . '<span style="color: #555555; font-size: 13px;">' . $h($r[1]) . '</span>'
+                . (!empty($r[2]) ? '<br><span style="color: #777777; font-size: 12px;">' . $h($r[2]) . '</span>' : '')
+                . '</td></tr>';
         }
 
         return $html . '</table></td></tr>';
     };
 
     $storingRijen = array_map(function ($s) use ($tijd) {
-        return [$s['domein'], 'Sinds ' . $tijd($s['begin']) . ' - ' . $s['oorzaak']];
+        return [$s['domein'], 'Sinds ' . $tijd($s['begin']) . ' - ' . $s['oorzaak'], $s['uitleg'] ?? ''];
     }, $storingen);
     $herstelRijen = array_map(function ($s) use ($tijd) {
         return [$s['domein'], 'Weer online na ' . $s['duur'] . ' (storing sinds ' . $tijd($s['begin']) . ': ' . $s['oorzaak'] . ')'];
@@ -1135,15 +1318,9 @@ function uptimeVerstuurMail(PDO $pdo, array $storingen, array $herstellingen): s
         . ($monitorUrl !== '' ? '<a href="' . $h($monitorUrl) . '/uitbreidingen/uptime/uptime.php" style="color: #1f6fa8;">Open het uptime-overzicht in de monitor</a>' : '')
         . '</td></tr></table></td></tr></table></body></html>';
 
-    $afzenderNaam = trim((string) haalInstelling($pdo, 'email_afzendernaam', '')) ?: 'Mijn Websites Monitor';
-    $headers  = "MIME-Version: 1.0\r\n";
-    $headers .= "Content-Type: text/html; charset=utf-8\r\n";
-    $headers .= "Content-Transfer-Encoding: 8bit\r\n";
-    $headers .= 'From: ' . mb_encode_mimeheader($afzenderNaam, 'UTF-8', 'B') . " <$naar>\r\n";
-
-    $verstuurd = @mail($naar, mb_encode_mimeheader($onderwerp, 'UTF-8', 'B'), $inhoud, $headers);
-    if (!$verstuurd) {
-        return 'Versturen van de e-mail is mislukt.';
+    $uitkomst = uptimeMailVersturen($pdo, $onderwerp, $inhoud);
+    if (!$uitkomst['ok']) {
+        return 'E-mail niet verstuurd: ' . $uitkomst['tekst'] . ' Bij de volgende controle volgt een nieuwe poging.';
     }
 
     $markeerBegin = $pdo->prepare("UPDATE uptime_storingen SET gemaild_begin = 1 WHERE id = ?");
@@ -1155,7 +1332,7 @@ function uptimeVerstuurMail(PDO $pdo, array $storingen, array $herstellingen): s
         $markeerEinde->execute([$s['storing_id']]);
     }
 
-    return "E-mail verstuurd naar $naar.";
+    return 'E-mail: ' . $uitkomst['tekst'];
 }
 
 /**
