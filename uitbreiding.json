@@ -1,11 +1,10 @@
 {
-    "versie": "1.0.6",
-    "datum": "2026-12-11",
-    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.6/uitbreiding-uptime.zip",
-    "sha256": "7509de4486a9fe42f3daa7ab7147221dc15bde8f2fae4fa70a1e51acccc2f592",
+    "versie": "1.0.7",
+    "datum": "2026-12-15",
+    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.7/uitbreiding-uptime.zip",
+    "sha256": "f0da4fa193ba6cfa3bb212d824e8108fd4d215678b9121e04a992140b99cee4f",
     "wijzigingen": [
-        "Uitleg bij elke storingsoorzaak als pop-up, en in de e-mail",
-        "Kolom E-mail bij de storingen, testmail en de reden van een mislukte e-mail",
-        "Een mislukte e-mail wordt bij de volgende controle opnieuw geprobeerd"
+        "E-mails bij storing en herstel gaan via de website, net als de testmail",
+        "Meest recente storing onder Laatste controle"
     ]
 }

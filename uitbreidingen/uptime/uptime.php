@@ -237,6 +237,14 @@ $aantalActief      = count(array_filter($sites, function ($s) { return uptimeSit
 $aantalGeblokkeerd = count(array_filter($sites, function ($s) { return uptimeSiteStand($s) === 'meet' && (int) $s['status'] === UPTIME_GEBLOKKEERD; }));
 $aantalStoring     = count(array_filter($sites, function ($s) { return uptimeSiteStand($s) === 'meet' && (int) $s['status'] === UPTIME_STORING; }));
 
+// De meest recente storing in de gekozen categorie (onder "Laatste controle").
+$stmt = $pdo->prepare("
+    SELECT st.*, s.domein FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
+    WHERE s.categorie = ? ORDER BY st.begin DESC, st.id DESC LIMIT 1
+");
+$stmt->execute([$categorie]);
+$recenteStoring = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
 // "Laatste controle" voor de gekozen categorie: alleen de sites van die
 // categorie tellen mee (eigen websites of websites van anderen).
 $gemetenSites = array_filter($sites, function ($s) {
@@ -749,6 +757,14 @@ button.zelf-versie:disabled {
     margin-bottom: 10px;
 }
 
+/* Links in de werkbalk: de laatste controle, met daaronder de meest
+   recente storing. */
+.werkbalk-links {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
 /* Instellingen en Help: rechts in de werkbalk. */
 .werkbalk-rechts {
     display: flex;
@@ -1248,7 +1264,23 @@ input[type="text"] {
 <?php endif; ?>
 
 <div class="werkbalk">
-    <span id="voortgang-tekst" class="klein"><?php echo h($laatsteControleTekst); ?></span>
+    <div class="werkbalk-links">
+        <span id="voortgang-tekst" class="klein"><?php echo h($laatsteControleTekst); ?></span>
+        <?php if ($recenteStoring !== null): ?>
+        <span class="klein">Meest recente storing:
+            <a href="<?php echo uptimePaginaUrl(['site_id' => (int) $recenteStoring['site_id'], 'tab' => null]); ?>"><?php echo h($recenteStoring['domein']); ?></a>
+            op <?php echo h(datumTijd($recenteStoring['begin'])); ?>,
+            <?php if ($recenteStoring['einde']): ?>
+            <?php echo h(uptimeDuurTekst(strtotime($recenteStoring['einde']) - strtotime($recenteStoring['begin']))); ?> -
+            <?php else: ?>
+            <span class="rood"><strong>nog bezig</strong></span> -
+            <?php endif; ?>
+            <?php echo oorzaakHtml($recenteStoring['oorzaak'], (int) $recenteStoring['fouttype'], (int) $recenteStoring['http_code']); ?>
+        </span>
+        <?php elseif ($laatsteControleTekst !== ''): ?>
+        <span class="klein">Nog geen storingen in deze categorie.</span>
+        <?php endif; ?>
+    </div>
     <div class="werkbalk-rechts">
         <button type="button" class="knop" onclick="toonInstellingen()"><span class="icoon-glyph">⚙️</span> Instellingen</button>
         <a class="knop" href="help.php" title="De volledige uitleg bij de uitbreiding Uptime"><span class="icoon-glyph">❓</span> Help</a>

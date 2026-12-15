@@ -19,6 +19,11 @@
 // Een controle duurt meestal een paar seconden; als een site niet goed
 // antwoordt, komt daar een herhaling na 20 seconden bij. Er lopen nooit
 // twee controles tegelijk: draait er nog een, dan doet deze niets.
+//
+// E-mail: via de commandoregel laat dit script het versturen over aan de
+// website (mail_versturen.php), zodat de e-mail net zo verstuurd wordt als
+// de testmail. Daarvoor moet bij Configuratie het pad naar de monitorsite
+// ingevuld zijn.
 
 @set_time_limit(240);
 @ini_set('memory_limit', '256M');

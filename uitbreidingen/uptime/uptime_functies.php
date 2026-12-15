@@ -737,10 +737,14 @@ function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie, ?int $all
     // 5. E-mail (één bericht voor deze hele controle). Wat nog niet gemaild
     //    is, komt uit de database: zo krijgt een mail die eerder mislukte
     //    bij de volgende controle vanzelf een nieuwe kans.
+    //    Draait de controle via de commandoregel (cronjob met PHP-CLI), dan
+    //    gaat het versturen via de website (zie mail_versturen.php), zodat
+    //    de e-mail net zo verstuurd wordt als de testmail.
     [$nieuweStoringen, $herstellingen] = uptimeMailWachtrij($pdo, $inst);
     $mailTekst = '';
     if ($nieuweStoringen || $herstellingen) {
-        $mailTekst = uptimeVerstuurMail($pdo, $nieuweStoringen, $herstellingen);
+        $viaWebsite = PHP_SAPI === 'cli' ? uptimeMailViaWebsite($pdo) : null;
+        $mailTekst  = $viaWebsite ?? uptimeVerstuurMail($pdo, $nieuweStoringen, $herstellingen);
     }
 
     // 6. Dagtotalen van vandaag (en gisteren, rond middernacht) bijwerken.
@@ -1197,6 +1201,43 @@ function uptimeMailWachtrij(PDO $pdo, array $inst): array
     }
 
     return [$storingen, $herstellingen];
+}
+
+/**
+ * Laat de website de openstaande e-mails versturen (mail_versturen.php,
+ * aangeroepen via het adres van de monitor met de geheime cron-code). Geeft
+ * de uitkomst als tekst, of null als de website niet bereikt kon worden;
+ * dan mailt de aanroeper zelf.
+ */
+function uptimeMailViaWebsite(PDO $pdo): ?string
+{
+    $basis = rtrim((string) haalInstelling($pdo, 'monitor_basis_url', ''), '/');
+    $code  = function_exists('ontsleutelWaarde') ? (string) ontsleutelWaarde(haalInstelling($pdo, 'cron_geheime_code', '')) : '';
+    if ($basis === '' || $code === '' || !function_exists('curl_init')) {
+        return null;
+    }
+
+    $ch = curl_init($basis . '/uitbreidingen/uptime/mail_versturen.php?cron_code=' . rawurlencode($code));
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 3,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT        => 60,
+        CURLOPT_USERAGENT      => UPTIME_UA_EIGEN,
+    ]);
+    $antwoord = curl_exec($ch);
+    $http     = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    if (PHP_VERSION_ID < 80000) {
+        curl_close($ch);
+    }
+
+    $uitkomst = is_string($antwoord) ? json_decode($antwoord, true) : null;
+    if ($http !== 200 || !is_array($uitkomst) || empty($uitkomst['ok'])) {
+        return null;
+    }
+
+    return (string) $uitkomst['tekst'] . ' (via de website)';
 }
 
 /**

@@ -12,6 +12,7 @@ Dit is een **uitbreiding**: hij staat los van de monitor in de map `uitbreidinge
 - `uptime_functies.php`: de gedeelde functies, inclusief de eigen databasetabellen (`uptime_metingen`, `uptime_dagtotalen`, `uptime_storingen`, `uptime_sites`) en instellingen die met `uptime_` beginnen
 - `kolom_website.php`: de extra regel in de kolom Website van de monitorpagina
 - `cron_uptime.php`: de cronjob (elke 5 minuten)
+- `mail_versturen.php`: verstuurt de openstaande e-mails via de website; de cronjob roept dit aan als hij via de commandoregel draait
 - `help.php`: de uitleg; de vraagtekentjes op de pagina verwijzen hierheen
 - `uitbreiding_versie.php`: het versienummer van de uitbreiding zelf
 - `zelf_bijwerken_functies.php`: de uitbreiding zichzelf laten bijwerken vanaf GitHub (de knop rechtsboven)

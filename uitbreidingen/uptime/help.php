@@ -328,7 +328,9 @@ th {
     dan komen die samen in één e-mail. Tijdens een storing komen er geen herhaalde e-mails. Voor websites van anderen worden
     standaard geen e-mails verstuurd; dat kun je aanzetten. In de e-mail staat bij elke storing ook de
     <a href="#uptime-oorzaken">uitleg bij de oorzaak</a>.</p>
-    <p>Lukt het versturen niet, dan probeert de monitor het bij elke volgende controle opnieuw, zolang de storing duurt. Hoe je
+    <p>Draait de cronjob via PHP op de commandoregel, dan laat hij het versturen over aan de website, zodat de e-mail net zo
+    verstuurd wordt als de testmail. Lukt het versturen niet, dan probeert de monitor het bij elke volgende controle opnieuw,
+    zolang de storing duurt. Hoe je
     nagaat of de e-mails aankomen, staat bij <a href="#uptime-mail-controle">E-mails controleren</a>.</p>
     </div>
 </details>
@@ -376,10 +378,14 @@ th {
     <ul>
         <li><strong>Lukt de testmail niet</strong>: controleer het e-mailadres bij Configuratie, en of de server e-mail mag
         versturen (de melding geeft de reden). Kijk ook in de map met ongewenste e-mail.</li>
-        <li><strong>Lukt de testmail wel, maar komen e-mails bij een storing niet</strong>: de cronjob verstuurt die. Draait de
-        cronjob via PHP op de commandoregel, dan gebruikt PHP daar soms andere instellingen, waarin e-mail niet werkt. Gebruik dan
-        voor de cronjob de opdracht met <code>wget</code> of <code>curl</code> (zie Instellingen): die verstuurt e-mail op dezelfde
-        manier als deze pagina en als de monitor zelf.</li>
+        <li><strong>Lukt de testmail wel, maar komen e-mails bij een storing niet</strong>: die worden verstuurd tijdens de controle
+        van de cronjob. Draait de cronjob via PHP op de commandoregel, dan gebruikt PHP daar soms andere instellingen: de server
+        neemt de e-mail aan, maar hij komt niet aan. Daarom laat de cronjob het versturen dan over aan de website, zodat de e-mail
+        precies zo verstuurd wordt als de testmail. Bij de laatste e-mail staat dan "via de website". Staat daar "door de cronjob
+        via de commandoregel", dan kon de website niet bereikt worden; controleer dan bij <em>Configuratie</em> het pad naar de
+        monitorsite, of gebruik voor de cronjob de opdracht met <code>wget</code> of <code>curl</code> (zie Instellingen).</li>
+        <li><strong>Staat er "verstuurd" maar komt er niets binnen</strong>: kijk in de map met ongewenste e-mail, en eventueel in
+        het e-mailoverzicht of de maillogboeken van het hostingpaneel.</li>
     </ul>
     </div>
 </details>
