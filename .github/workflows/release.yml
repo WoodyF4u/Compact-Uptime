@@ -1,1 +1,70 @@
 
+# Maakt vanzelf het pakket van de uitbreiding Uptime bij een nieuwe release.
+#
+# Werkwijze:
+#   1. Zet de nieuwe bronbestanden in de repository (map uitbreidingen/uptime).
+#   2. Maak een release met een nieuwe tag als uptime-v1.2.3 en publiceer hem.
+#      Regels in de beschrijving die met "-" beginnen, worden de wijzigingen
+#      die de monitor laat zien.
+# Daarna doet deze workflow de rest: versienummer invullen, de zip maken en
+# aan de release hangen, en uitbreiding.json bijwerken (pas nadat de zip er
+# staat, zodat monitors nooit een update zien die nog niet te downloaden is).
+#
+# Voor een release die al bestond voordat deze workflow er was (of als er
+# iets misging): Actions > Releasepakket maken > Run workflow, en vul de tag
+# in (bijv. uptime-v1.0.8).
+
+name: Releasepakket maken
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag van een bestaande release, bijv. uptime-v1.0.8'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  pakket:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Bronbestanden ophalen
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Beschrijving van de release ophalen
+        env:
+          BESCHRIJVING_RELEASE: ${{ github.event.release.body }}
+        run: |
+          if [ -n "${{ github.event.release.tag_name }}" ]; then
+            printf '%s' "$BESCHRIJVING_RELEASE" > beschrijving.txt
+          else
+            gh release view "$TAG" --repo "$REPO" --json body --jq .body > beschrijving.txt
+          fi
+
+      - name: Versie invullen, zip maken en uitbreiding.json voorbereiden
+        run: BESCHRIJVING="$(cat beschrijving.txt)" python3 .github/scripts/maak_pakket.py
+
+      - name: Zip aan de release hangen
+        run: gh release upload "$TAG" uitbreiding-uptime.zip --clobber --repo "$REPO"
+
+      - name: uitbreiding.json en het versienummer terugzetten in de repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add uitbreiding.json uitbreidingen/uptime/uitbreiding_versie.php
+          if git diff --cached --quiet; then
+            echo "Niets te wijzigen."
+          else
+            git commit -m "Release $TAG: uitbreiding.json en versienummer bijgewerkt"
+            git push
+          fi
