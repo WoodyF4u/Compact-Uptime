@@ -35,7 +35,7 @@ require_once dirname(__DIR__, 2) . '/instellingen_functies.php';
 require_once __DIR__ . '/uitbreiding_versie.php';
 
 // Schema van de eigen tabellen. Ophogen bij elke wijziging in zorgUptimeTabellen().
-const UPTIME_SCHEMA_VERSIE = 3;
+const UPTIME_SCHEMA_VERSIE = 4;
 
 // De uitkomst van één meting.
 const UPTIME_OK          = 1;
@@ -72,6 +72,13 @@ const UPTIME_UA_BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit
 
 // Om na te gaan of de monitor zelf het internet op kan.
 const UPTIME_REFERENTIE_URLS = ['https://www.joomla.org/', 'https://www.google.com/'];
+
+// Twee onafhankelijke openbare DNS-diensten (DNS via HTTPS, JSON-antwoord),
+// om "domeinnaam niet gevonden" na te gaan (zie uptimeDnsDubbelcheck()).
+const UPTIME_DNS_DIENSTEN = [
+    'https://dns.google/resolve?name=',
+    'https://cloudflare-dns.com/dns-query?name=',
+];
 
 /**
  * Maakt de eigen tabellen aan of werkt ze bij. Gaat snel als het schema al
@@ -188,7 +195,42 @@ function zorgUptimeTabellen(PDO $pdo): void
         }
     }
 
+    // Schema 4: eenmalig opruimen van "domeinnaam niet gevonden" van vóór de
+    // DNS-dubbelcheck. Die meldingen waren vrijwel altijd een hapering bij
+    // het opzoeken door de monitorserver zelf, niet een storing van de site.
+    // De storingen verdwijnen uit de lijst; de bijbehorende metingen tellen
+    // voortaan als "onbekend" (dus niet mee in de status), en de dagtotalen
+    // van die dagen worden opnieuw berekend.
+    if ($huidig >= 1 && $huidig < 4) {
+        uptimeRuimOudeDnsStoringenOp($pdo);
+    }
+
     slaInstellingOp($pdo, 'uptime_schema_versie', (string) UPTIME_SCHEMA_VERSIE);
+}
+
+/** Zie schema 4 in zorgUptimeTabellen(). */
+function uptimeRuimOudeDnsStoringenOp(PDO $pdo): void
+{
+    // Een lopende DNS-storing loskoppelen van de site.
+    $pdo->exec("
+        UPDATE uptime_sites u JOIN uptime_storingen st ON st.id = u.open_storing_id
+        SET u.open_storing_id = NULL, u.fout_teller = 0, u.storing_sinds = NULL
+        WHERE st.fouttype = " . UPTIME_FOUT_DNS
+    );
+    $pdo->exec("DELETE FROM uptime_storingen WHERE fouttype = " . UPTIME_FOUT_DNS);
+
+    // De metingen met een DNS-fout als onbekend markeren, per site (primaire
+    // sleutel), en daarna de dagtotalen vanaf de eerste zo'n dag herberekenen.
+    $zoek   = $pdo->prepare("SELECT MIN(tijdstip) FROM uptime_metingen WHERE site_id = ? AND status = " . UPTIME_STORING . " AND fouttype = " . UPTIME_FOUT_DNS);
+    $wijzig = $pdo->prepare("UPDATE uptime_metingen SET status = " . UPTIME_ONBEKEND . ", fouttype = " . UPTIME_FOUT_GEEN . " WHERE site_id = ? AND status = " . UPTIME_STORING . " AND fouttype = " . UPTIME_FOUT_DNS);
+    foreach ($pdo->query("SELECT site_id FROM uptime_sites")->fetchAll(PDO::FETCH_COLUMN) as $siteId) {
+        $zoek->execute([(int) $siteId]);
+        $eerste = $zoek->fetchColumn();
+        if ($eerste) {
+            $wijzig->execute([(int) $siteId]);
+            uptimeWerkDagtotalenBij($pdo, [(int) $siteId], substr((string) $eerste, 0, 10));
+        }
+    }
 }
 
 /** De instellingen van de uitbreiding, met de standaardwaarden. */
@@ -202,7 +244,7 @@ function uptimeInstellingen(PDO $pdo): array
         'useragent'    => $waarde('uptime_useragent', 'eigen') === 'browser' ? 'browser' : 'eigen',
         'traag_sec'    => max(1, min(30, (int) $waarde('uptime_traag_sec', '5'))),
         'bewaar_dagen' => max(30, min(730, (int) $waarde('uptime_bewaar_dagen', '365'))),
-        'drempel'      => max(1, min(3, (int) $waarde('uptime_drempel', '1'))),
+        'drempel'      => max(1, min(3, (int) $waarde('uptime_drempel', '2'))),
         'mail'         => $waarde('uptime_mail', '1') === '1',
         'mail_herstel' => $waarde('uptime_mail_herstel', '1') === '1',
         'mail_anderen' => $waarde('uptime_mail_anderen', '0') === '1',
@@ -263,12 +305,44 @@ function uptimeFoutTekst(int $fouttype, int $http = 0): string
  * foutcode betekent, wat er meestal achter zit, en waar je kunt kijken.
  * Wordt getoond als pop-up bij de oorzaak, en staat ook in de e-mail.
  */
-function uptimeFoutUitleg(int $fouttype, int $http = 0): string
+function uptimeFoutUitleg(int $fouttype, int $http = 0, ?int $drempel = null): string
+{
+    $tekst = uptimeFoutUitlegOorzaak($fouttype, $http);
+    if ($tekst === '' || $fouttype === UPTIME_FOUT_BLOKKADE) {
+        return $tekst;
+    }
+
+    return $tekst . ' ' . uptimePogingenTekst($fouttype, $drempel);
+}
+
+/**
+ * Hoe vaak de monitor het probeert voordat er een storing is: bij elke
+ * controle twee pogingen, 20 seconden na elkaar, en een storing pas na het
+ * ingestelde aantal mislukte controles op rij.
+ */
+function uptimePogingenTekst(int $fouttype, ?int $drempel = null): string
+{
+    $drempel = $drempel ?? 2;
+    $tekst = 'Zo vaak is het geprobeerd: bij elke controle (elke 5 minuten) twee pogingen, met '
+        . UPTIME_HERHAAL_NA . ' seconden ertussen'
+        . ($fouttype === UPTIME_FOUT_TIMEOUT ? ', waarbij de monitor elke keer ' . UPTIME_TIMEOUT . ' seconden op antwoord wachtte' : '')
+        . '. Pas als beide pogingen mislukken, telt de controle als mislukt';
+    if ($fouttype === UPTIME_FOUT_DNS) {
+        $tekst .= ', en bij deze oorzaak moeten ook twee openbare DNS-diensten de naam niet kunnen vinden';
+    }
+
+    return $tekst . '. Een storing wordt gemeld na ' . ($drempel === 1 ? '1 mislukte controle' : $drempel . ' mislukte controles op rij')
+        . ' (instelling "Een storing melden na").';
+}
+
+/** De uitleg bij de oorzaak zelf (zonder de pogingen). */
+function uptimeFoutUitlegOorzaak(int $fouttype, int $http = 0): string
 {
     switch ($fouttype) {
         case UPTIME_FOUT_DNS:
-            return 'De domeinnaam verwees nergens naartoe. Meestal is het domein verlopen, kloppen de DNS-instellingen niet '
-                . '(bijvoorbeeld kort na een verhuizing), of waren de DNS-servers van het domein even onbereikbaar.';
+            return 'De domeinnaam verwees nergens naartoe, ook niet volgens twee openbare DNS-diensten. Meestal is het domein '
+                . 'verlopen, kloppen de DNS-instellingen niet (bijvoorbeeld kort na een verhuizing), of waren de naamservers van '
+                . 'het domein onbereikbaar.';
         case UPTIME_FOUT_VERBINDING:
             return 'De server reageerde helemaal niet. Hij lag eruit of werd herstart, een firewall weigerde de verbinding, '
                 . 'of het domein wijst naar een verkeerd IP-adres.';
@@ -423,7 +497,7 @@ function uptimeHandleSleutel($ch): string
  * Vraagt een reeks adressen op, hooguit UPTIME_TEGELIJK tegelijk.
  * $verzoeken: sleutel => url. Geeft per sleutel: errno, http, ms, body, headers.
  */
-function uptimeVraagOp(array $verzoeken, string $userAgent): array
+function uptimeVraagOp(array $verzoeken, string $userAgent, array $vasteAdressen = []): array
 {
     $resultaten = [];
     foreach (array_chunk($verzoeken, UPTIME_TEGELIJK, true) as $blok) {
@@ -464,6 +538,10 @@ function uptimeVraagOp(array $verzoeken, string $userAgent): array
             if (defined('CURLOPT_PROTOCOLS')) {
                 $opties[CURLOPT_PROTOCOLS]       = CURLPROTO_HTTP | CURLPROTO_HTTPS;
                 $opties[CURLOPT_REDIR_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+            }
+            if (!empty($vasteAdressen[$sleutel])) {
+                // Het adres van de server zelf meegeven (zie uptimeDnsDubbelcheck()).
+                $opties[CURLOPT_RESOLVE] = $vasteAdressen[$sleutel];
             }
             curl_setopt_array($ch, $opties);
             curl_multi_add_handle($multi, $ch);
@@ -589,6 +667,134 @@ function uptimeMeet(array $sites, string $userAgent, int $traagMs): array
     return $uitkomsten;
 }
 
+/**
+ * Vraagt het IP-adres van een domeinnaam op bij de openbare DNS-diensten.
+ * Geeft ['ip' => '1.2.3.4'] als het gevonden is, ['bestaat_niet' => true]
+ * als de DNS-diensten zeggen dat de naam niet (goed) bestaat, of null als
+ * geen enkele DNS-dienst bereikt kon worden.
+ */
+function uptimeOpenbareDns(string $naam): ?array
+{
+    $verzoeken = [];
+    foreach (UPTIME_DNS_DIENSTEN as $i => $dienst) {
+        foreach (['A', 'AAAA'] as $soort) {
+            $verzoeken[$i . $soort] = $dienst . rawurlencode($naam) . '&type=' . $soort;
+        }
+    }
+    $multi = curl_multi_init();
+    $handles = [];
+    foreach ($verzoeken as $sleutel => $url) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT        => 10,
+            CURLOPT_HTTPHEADER     => ['Accept: application/dns-json'],
+            CURLOPT_USERAGENT      => UPTIME_UA_EIGEN,
+        ]);
+        curl_multi_add_handle($multi, $ch);
+        $handles[$sleutel] = $ch;
+    }
+    $actief = null;
+    do {
+        $status = curl_multi_exec($multi, $actief);
+        if ($actief) {
+            curl_multi_select($multi, 1.0);
+        }
+    } while ($actief && $status === CURLM_OK);
+
+    $bereikt = false;
+    $bestaatNiet = false;
+    $ip = null;
+    foreach ($handles as $sleutel => $ch) {
+        $antwoord = json_decode((string) curl_multi_getcontent($ch), true);
+        curl_multi_remove_handle($multi, $ch);
+        if (!is_array($antwoord) || !isset($antwoord['Status'])) {
+            continue;
+        }
+        $bereikt = true;
+        if ((int) $antwoord['Status'] !== 0) {
+            $bestaatNiet = true; // NXDOMAIN, SERVFAIL e.d.: ook openbaar geen antwoord
+            continue;
+        }
+        foreach ($antwoord['Answer'] ?? [] as $record) {
+            // Type 1 = A (IPv4), 28 = AAAA (IPv6); een CNAME (5) slaan we over.
+            if (in_array((int) ($record['type'] ?? 0), [1, 28], true) && filter_var($record['data'] ?? '', FILTER_VALIDATE_IP)) {
+                if ($ip === null || (int) $record['type'] === 1) {
+                    $ip = $record['data'];
+                }
+                if ((int) $record['type'] === 1) {
+                    break;
+                }
+            }
+        }
+    }
+    curl_multi_close($multi);
+
+    if ($ip !== null) {
+        return ['ip' => $ip];
+    }
+    if ($bereikt && $bestaatNiet) {
+        return ['bestaat_niet' => true];
+    }
+
+    return $bereikt ? ['bestaat_niet' => true] : null;
+}
+
+/**
+ * Dubbelcheck bij "domeinnaam niet gevonden". De monitorserver kan een
+ * domeinnaam soms even niet opzoeken (bijvoorbeeld door een trage
+ * naamserver), terwijl bezoekers de site gewoon kunnen bereiken. Daarom:
+ *  - het adres opvragen bij twee openbare DNS-diensten;
+ *  - vinden die het, de site rechtstreeks op dat adres opvragen: dat is wat
+ *    een bezoeker ziet, dus die uitkomst telt;
+ *  - vinden ook die de naam niet, dan blijft het een echte storing;
+ *  - zijn de DNS-diensten niet te bereiken, dan is de meting "onbekend".
+ * $sites: alleen de sites met een DNS-fout. Geeft per site-id de nieuwe uitkomst.
+ */
+function uptimeDnsDubbelcheck(array $sites, string $userAgent, int $traagMs): array
+{
+    $uitkomsten  = [];
+    $verzoeken   = [];
+    $vasteAdressen = [];
+    foreach ($sites as $id => $site) {
+        $url  = bepaalSiteUrl($site);
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $poort = (int) (parse_url($url, PHP_URL_PORT) ?: (parse_url($url, PHP_URL_SCHEME) === 'http' ? 80 : 443));
+        $dns  = $host !== '' ? uptimeOpenbareDns($host) : null;
+        if ($dns === null) {
+            $uitkomsten[$id] = ['status' => UPTIME_ONBEKEND, 'http' => 0, 'ms' => null, 'fouttype' => UPTIME_FOUT_GEEN];
+            continue;
+        }
+        if (empty($dns['ip'])) {
+            continue; // ook openbaar niet te vinden: de DNS-fout blijft staan
+        }
+        // Ook de variant met/zonder www vastleggen, voor een doorverwijzing daarheen.
+        $ander = strpos($host, 'www.') === 0 ? substr($host, 4) : 'www.' . $host;
+        $adressen = [];
+        $anderDns = uptimeOpenbareDns($ander);
+        foreach ([[$host, $dns['ip']], [$ander, $anderDns['ip'] ?? null]] as [$naam, $ip]) {
+            if ($ip === null) {
+                continue;
+            }
+            $ipTekst = strpos($ip, ':') !== false ? '[' . $ip . ']' : $ip;
+            foreach (array_unique([$poort, 80, 443]) as $p) {
+                $adressen[] = $naam . ':' . $p . ':' . $ipTekst;
+            }
+        }
+        $verzoeken[$id] = $url;
+        $vasteAdressen[$id] = $adressen;
+    }
+
+    if ($verzoeken) {
+        foreach (uptimeVraagOp($verzoeken, $userAgent, $vasteAdressen) as $id => $r) {
+            $uitkomsten[$id] = uptimeBeoordeel($r, $traagMs, trim((string) ($sites[$id]['trefwoord'] ?? '')));
+        }
+    }
+
+    return $uitkomsten;
+}
+
 /** Kan de monitor zelf het internet op? Eén geslaagd adres is genoeg. */
 function uptimeMonitorHeeftInternet(string $userAgent): bool
 {
@@ -659,6 +865,18 @@ function uptimeVoerControleUitBinnenSlot(PDO $pdo, ?string $categorie, ?int $all
     if ($opnieuw) {
         sleep(UPTIME_HERHAAL_NA);
         foreach (uptimeMeet(array_intersect_key($sites, $opnieuw), $userAgent, $traagMs) as $id => $u) {
+            $uitkomsten[$id] = $u;
+        }
+    }
+
+    // 2b. "Domeinnaam niet gevonden" nagaan bij openbare DNS-diensten: vaak
+    //     ligt het aan het opzoeken door de monitorserver zelf, terwijl
+    //     bezoekers de site gewoon bereiken.
+    $dnsFout = array_filter($uitkomsten, function ($u) {
+        return $u['status'] === UPTIME_STORING && $u['fouttype'] === UPTIME_FOUT_DNS;
+    });
+    if ($dnsFout) {
+        foreach (uptimeDnsDubbelcheck(array_intersect_key($sites, $dnsFout), $userAgent, $traagMs) as $id => $u) {
             $uitkomsten[$id] = $u;
         }
     }
@@ -1121,6 +1339,52 @@ function uptimeTotaal24Uur(PDO $pdo, int $siteId): ?float
     return uptimePercentage((int) $r['metingen'], (int) $r['storing'], (int) $r['niet_meetellen']);
 }
 
+/**
+ * De duur van een storing, eerlijk weergegeven. De echte duur is niet exact
+ * bekend: de monitor meet elke 5 minuten. Bij één mislukte meting staat er
+ * daarom "kort (1 meting)"; anders "ca. 34 min (7 metingen)". Zonder
+ * bekende metingen (al opgeruimd) gewoon de tijd tussen begin en einde.
+ */
+function uptimeStoringDuurTekst(string $begin, ?string $einde, int $mislukteMetingen): string
+{
+    $seconden = ($einde ? strtotime($einde) : time()) - strtotime($begin);
+    if (!$einde) {
+        return 'nog bezig, ' . uptimeDuurTekst($seconden);
+    }
+    if ($mislukteMetingen === 1) {
+        return 'kort (1 meting)';
+    }
+    if ($mislukteMetingen > 1) {
+        return 'ca. ' . uptimeDuurTekst($seconden) . ' (' . $mislukteMetingen . ' metingen)';
+    }
+
+    return uptimeDuurTekst($seconden);
+}
+
+/** Tooltip bij de duur van een storing. */
+function uptimeStoringDuurUitleg(?string $einde, int $mislukteMetingen): string
+{
+    if ($einde && $mislukteMetingen === 1) {
+        return 'De site antwoordde bij één controle niet (twee pogingen, ' . UPTIME_HERHAAL_NA . ' seconden na elkaar); bij de '
+            . 'controle ervoor en erna wel. De echte storing duurde dus tussen enkele tientallen seconden en hooguit 10 minuten.';
+    }
+
+    return 'De monitor meet elke 5 minuten. De duur loopt van de eerste mislukte tot de eerste geslaagde meting, en is daarom '
+        . 'tot ongeveer 5 minuten nauwkeurig.';
+}
+
+/** Per storing het aantal mislukte metingen (voegt 'mislukt' toe aan elke rij). */
+function uptimeTelMislukteMetingen(PDO $pdo, array $storingen): array
+{
+    $tel = $pdo->prepare("SELECT COUNT(*) FROM uptime_metingen WHERE site_id = ? AND tijdstip BETWEEN ? AND ? AND status = " . UPTIME_STORING);
+    foreach ($storingen as $i => $st) {
+        $tel->execute([(int) $st['site_id'], $st['begin'], $st['einde'] ?: date('Y-m-d H:i:s')]);
+        $storingen[$i]['mislukt'] = (int) $tel->fetchColumn();
+    }
+
+    return $storingen;
+}
+
 /** "2 u 15 min", "3 d 4 u", "minder dan 1 min". */
 function uptimeDuurTekst(int $seconden): string
 {
@@ -1177,24 +1441,24 @@ function uptimeMailWachtrij(PDO $pdo, array $inst): array
             'domein'     => $r['domein'],
             'begin'      => $r['begin'],
             'oorzaak'    => $r['oorzaak'],
-            'uitleg'     => uptimeFoutUitleg((int) $r['fouttype'], (int) $r['http_code']),
+            'uitleg'     => uptimeFoutUitleg((int) $r['fouttype'], (int) $r['http_code'], $inst['drempel']),
         ];
     }
 
     if ($inst['mail_herstel']) {
         $stmt = $pdo->prepare("
-            SELECT st.id, st.begin, st.einde, st.oorzaak, s.domein
+            SELECT st.id, st.site_id, st.begin, st.einde, st.oorzaak, s.domein
             FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
             WHERE st.einde IS NOT NULL AND st.einde >= ? AND st.gemaild_begin = 1 AND st.gemaild_einde = 0 $categorie
             ORDER BY st.einde
         ");
         $stmt->execute([date('Y-m-d H:i:s', time() - 86400)]);
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        foreach (uptimeTelMislukteMetingen($pdo, $stmt->fetchAll(PDO::FETCH_ASSOC)) as $r) {
             $herstellingen[] = [
                 'storing_id' => (int) $r['id'],
                 'domein'     => $r['domein'],
                 'begin'      => $r['begin'],
-                'duur'       => uptimeDuurTekst(strtotime($r['einde']) - strtotime($r['begin'])),
+                'duur'       => uptimeStoringDuurTekst($r['begin'], $r['einde'], $r['mislukt']),
                 'oorzaak'    => $r['oorzaak'],
             ];
         }
@@ -1330,7 +1594,7 @@ function uptimeVerstuurMail(PDO $pdo, array $storingen, array $herstellingen): s
         return [$s['domein'], 'Sinds ' . $tijd($s['begin']) . ' - ' . $s['oorzaak'], $s['uitleg'] ?? ''];
     }, $storingen);
     $herstelRijen = array_map(function ($s) use ($tijd) {
-        return [$s['domein'], 'Weer online na ' . $s['duur'] . ' (storing sinds ' . $tijd($s['begin']) . ': ' . $s['oorzaak'] . ')'];
+        return [$s['domein'], 'Weer online. Storing sinds ' . $tijd($s['begin']) . ', duur: ' . $s['duur'] . ' - ' . $s['oorzaak']];
     }, $herstellingen);
 
     if (count($storingen) === 1 && !$herstellingen) {

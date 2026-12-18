@@ -65,13 +65,20 @@ De uitbreiding heeft een eigen versienummer (los van de monitor). De pagina Upti
 https://raw.githubusercontent.com/WoodyF4u/Compact-Uptime/main/uitbreiding.json
 ```
 
-of er een nieuwere versie is, en kan zich dan met één klik bijwerken. Bij een nieuwe versie:
+of er een nieuwere versie is, en kan zich dan met één klik bijwerken.
 
-1. Versie ophogen in `uitbreiding_versie.php`, en dat bestand ook echt in de repository zetten (controleer na het uploaden dat de versie in de repository klopt).
-2. Vanuit de hoofdmap van de repository inpakken: `zip -r uitbreiding-uptime.zip uitbreidingen` (de zip mag alleen de map `uitbreidingen/uptime` bevatten).
-3. Een release maken met als naam en tag `uptime-vX.Y.Z` (dus met het nieuwe versienummer, bijv. `uptime-v1.0.2`), met `uitbreiding-uptime.zip` erbij.
-4. In `uitbreiding.json` de versie, de datum, de downloadlink, de `sha256` van de zip en de wijzigingen (een paar korte regels) bijwerken. Pas daarna zien de monitors de nieuwe versie (na hooguit 6 uur, of meteen na een klik op de versie).
+Het pakket wordt vanzelf gemaakt door een GitHub Action (`.github/workflows/release.yml`, met het script `.github/scripts/maak_pakket.py`). Bij een nieuwe versie:
 
-De sha256 bereken je bijvoorbeeld met `sha256sum uitbreiding-uptime.zip` (Linux/macOS) of `Get-FileHash uitbreiding-uptime.zip` (PowerShell).
+1. Zet de nieuwe bronbestanden in de repository, in de map `uitbreidingen/uptime` (via **Add file > Upload files** en dan **Commit changes**). Het versienummer in `uitbreiding_versie.php` en `uitbreiding.json` hoef je niet zelf aan te passen.
+2. Maak een release (**Releases > Draft a new release**) met een **nieuwe tag** in de vorm `uptime-v1.2.3`, en dezelfde titel. Zet in de beschrijving de wijzigingen, elk op een regel die met `-` begint: die toont de monitor bij de knop om bij te werken.
+3. Klik op **Publish release**.
+
+Daarna doet de Action de rest (meestal binnen een minuut, te volgen onder **Actions**):
+
+- het versienummer uit de tag invullen in `uitbreiding_versie.php`;
+- `uitbreiding-uptime.zip` maken en aan de release hangen;
+- `uitbreiding.json` bijwerken (versie, datum, downloadlink, sha256, wijzigingen) en samen met het versienummer terugzetten in de repository. Dat gebeurt pas nadat de zip aan de release hangt, zodat een monitor nooit een versie aangeboden krijgt die nog niet te downloaden is.
+
+Lukt de Action niet (rood kruisje onder **Actions**), dan kan het ook met de hand: versie ophogen in `uitbreiding_versie.php`, vanuit de hoofdmap `zip -r uitbreiding-uptime.zip uitbreidingen`, de zip bij de release zetten, en `uitbreiding.json` bijwerken met de `sha256` van de zip (`Get-FileHash uitbreiding-uptime.zip` in PowerShell).
 
 Wijzigt het databaseschema, verhoog dan ook `UPTIME_SCHEMA_VERSIE` in `uptime_functies.php` en breid `zorgUptimeTabellen()` uit; dat wordt bij het openen van de pagina en bij de cronjob vanzelf uitgevoerd.

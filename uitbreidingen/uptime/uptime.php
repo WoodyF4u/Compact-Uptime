@@ -32,6 +32,7 @@ $programmaNaam = trim(haalInstelling($pdo, 'email_afzendernaam', '')) ?: 'Mijn W
 $categorie     = ($_GET['categorie'] ?? 'eigen') === 'anderen' ? 'anderen' : 'eigen';
 $tab           = ($_GET['tab'] ?? '') === 'storingen' ? 'storingen' : 'overzicht';
 $detailId      = (int) ($_GET['site_id'] ?? 0);
+$siteFilter    = (int) ($_GET['site_filter'] ?? 0); // tabblad Storingen: alleen deze website
 $inst          = uptimeInstellingen($pdo);
 
 // De cronjob-opdrachten, met de huidige cron-code en het adres van de
@@ -141,7 +142,8 @@ function storingenCel(int $aantal): string
  */
 function oorzaakHtml(string $oorzaak, int $fouttype, int $http): string
 {
-    $uitleg = uptimeFoutUitleg($fouttype, $http);
+    global $inst;
+    $uitleg = uptimeFoutUitleg($fouttype, $http, $inst['drempel'] ?? null);
     if ($uitleg === '') {
         return h($oorzaak);
     }
@@ -180,6 +182,52 @@ function mailCel(array $st, string $categorie, array $inst): string
     }
 
     return '<span class="mail-cel">' . $html . '</span>';
+}
+
+/**
+ * Een tabel met storingen, met op elke kolom te sorteren (klik op de kop).
+ * $metWebsite: met de kolom Website (tabblad Storingen) of zonder (pagina
+ * van één site). $sleutel: waaronder de browser de sortering onthoudt.
+ */
+function storingenTabel(array $storingen, bool $metWebsite, array $inst, string $sleutel): string
+{
+    $kolommen = [];
+    if ($metWebsite) {
+        $kolommen[] = ['Website', 'tekst', 'op', ''];
+    }
+    $kolommen[] = ['Begin', 'getal', 'af', ''];
+    $kolommen[] = ['Einde', 'getal', 'af', ''];
+    $kolommen[] = ['Duur', 'getal', 'af', hulpIcoon('uptime-duur', 'De monitor meet elke 5 minuten. "Kort (1 meting)" betekent: bij één controle antwoordde de site niet, bij de controle ervoor en erna wel. Anders staat er de duur bij benadering, met het aantal mislukte metingen.')];
+    $kolommen[] = ['Oorzaak', 'tekst', 'op', hulpIcoon('uptime-oorzaken', 'Ga met de muis op een oorzaak staan voor uitleg: wat de foutcode betekent, wat er meestal achter zit, en hoe vaak het geprobeerd is.')];
+    $kolommen[] = ['E-mail', 'getal', 'op', hulpIcoon('uptime-mail-controle', 'Of er een e-mail is verstuurd bij het begin van de storing en bij het herstel. ✓ verstuurd, ✗ niet verstuurd, ⏳ nog niet gelukt (bij de volgende controle volgt een nieuwe poging).')];
+
+    $html = '<table class="responsive-tabel sorteer-tabel" data-sorteer-sleutel="' . h($sleutel) . '"><tr>';
+    foreach ($kolommen as $i => [$naam, $soort, $eerst, $hulp]) {
+        $html .= '<th class="sorteerbaar" data-sorteer="' . $soort . '" data-kolom="' . $i . '" data-eerst="' . $eerst . '" title="Sorteren op ' . h(mb_strtolower($naam)) . '">'
+            . h($naam) . '<span class="sorteer-pijl">⇅</span>' . $hulp . '</th>';
+    }
+    $html .= '</tr>';
+
+    foreach ($storingen as $st) {
+        $begin = strtotime($st['begin']);
+        $einde = $st['einde'] ? strtotime($st['einde']) : null;
+        $categorie = (string) ($st['categorie'] ?? 'eigen');
+        $mailUit = !$inst['mail'] || ($categorie === 'anderen' && !$inst['mail_anderen']);
+        $html .= '<tr>';
+        if ($metWebsite) {
+            $html .= '<td data-label="Website" data-waarde="' . h(mb_strtolower($st['domein'])) . '"><a href="'
+                . uptimePaginaUrl(['site_id' => (int) $st['site_id'], 'tab' => null, 'site_filter' => null]) . '">' . h($st['domein']) . '</a></td>';
+        }
+        $html .= '<td data-label="Begin" data-waarde="' . $begin . '">' . h(datumTijd($st['begin'])) . '</td>'
+            . '<td data-label="Einde" data-waarde="' . ($einde ?? 9999999999) . '">' . ($einde ? h(datumTijd($st['einde'])) : '<span class="rood"><strong>Nog bezig</strong></span>') . '</td>'
+            . '<td data-label="Duur" data-waarde="' . (($einde ?? time()) - $begin) . '"><span title="' . h(uptimeStoringDuurUitleg($st['einde'], $st['mislukt'])) . '">'
+                . h(uptimeStoringDuurTekst($st['begin'], $st['einde'], $st['mislukt'])) . '</span></td>'
+            . '<td data-label="Oorzaak" data-waarde="' . h(mb_strtolower($st['oorzaak'])) . '">' . oorzaakHtml($st['oorzaak'], (int) $st['fouttype'], (int) $st['http_code']) . '</td>'
+            . '<td data-label="E-mail" data-waarde="' . ($mailUit ? -1 : (int) $st['gemaild_begin'] + (int) $st['gemaild_einde']) . '">' . mailCel($st, $categorie, $inst) . '</td>'
+            . '</tr>';
+    }
+
+    return $html . '</table>';
 }
 
 /** Het bolletje met de huidige stand van een site. */
@@ -244,6 +292,9 @@ $stmt = $pdo->prepare("
 ");
 $stmt->execute([$categorie]);
 $recenteStoring = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+if ($recenteStoring !== null) {
+    $recenteStoring = uptimeTelMislukteMetingen($pdo, [$recenteStoring])[0];
+}
 
 // "Laatste controle" voor de gekozen categorie: alleen de sites van die
 // categorie tellen mee (eigen websites of websites van anderen).
@@ -279,14 +330,25 @@ if ($gemetenSites) {
 if ($detail === null) {
     $stmt = $pdo->prepare("
         SELECT st.*, s.domein, s.categorie FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
-        WHERE s.categorie = ? ORDER BY st.begin DESC LIMIT 200
+        WHERE s.categorie = ?" . ($siteFilter > 0 ? " AND st.site_id = " . $siteFilter : "") . " ORDER BY st.begin DESC LIMIT " . ($siteFilter > 0 ? 1000 : 200) . "
     ");
     $stmt->execute([$categorie]);
-    $storingen = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $storingen = uptimeTelMislukteMetingen($pdo, $stmt->fetchAll(PDO::FETCH_ASSOC));
+
+    // De websites met storingen in deze categorie, voor de keuzelijst.
+    $stmt = $pdo->prepare("
+        SELECT s.id, s.domein, COUNT(*) AS aantal FROM uptime_storingen st JOIN sites s ON s.id = st.site_id
+        WHERE s.categorie = ? GROUP BY s.id, s.domein ORDER BY s.domein
+    ");
+    $stmt->execute([$categorie]);
+    $sitesMetStoringen = $stmt->fetchAll(PDO::FETCH_ASSOC);
 } else {
-    $stmt = $pdo->prepare("SELECT * FROM uptime_storingen WHERE site_id = ? ORDER BY begin DESC LIMIT 50");
+    $stmt = $pdo->prepare("SELECT * FROM uptime_storingen WHERE site_id = ? ORDER BY begin DESC LIMIT 200");
     $stmt->execute([$detailId]);
-    $storingen = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $storingen = uptimeTelMislukteMetingen($pdo, $stmt->fetchAll(PDO::FETCH_ASSOC));
+    foreach ($storingen as $i => $st) {
+        $storingen[$i]['categorie'] = $detail['categorie'] ?? 'eigen';
+    }
 
     // De grafiek: laatste 24 uur (standaard), week, maand of jaar.
     $grafiekPeriode  = in_array($_GET['grafiek'] ?? '', ['week', 'maand', 'jaar'], true) ? $_GET['grafiek'] : '24u';
@@ -849,6 +911,15 @@ th[data-richting="af"] .sorteer-pijl {
     opacity: 1;
 }
 
+/* Keuzelijst "Website" boven de storingen. */
+.filter-regel {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
 /* Kop boven de grafiek, met de keuze voor de periode. */
 .grafiek-kop {
     display: flex;
@@ -1271,7 +1342,7 @@ input[type="text"] {
             <a href="<?php echo uptimePaginaUrl(['site_id' => (int) $recenteStoring['site_id'], 'tab' => null]); ?>"><?php echo h($recenteStoring['domein']); ?></a>
             op <?php echo h(datumTijd($recenteStoring['begin'])); ?>,
             <?php if ($recenteStoring['einde']): ?>
-            <?php echo h(uptimeDuurTekst(strtotime($recenteStoring['einde']) - strtotime($recenteStoring['begin']))); ?> -
+            <?php echo h(uptimeStoringDuurTekst($recenteStoring['begin'], $recenteStoring['einde'], $recenteStoring['mislukt'])); ?> -
             <?php else: ?>
             <span class="rood"><strong>nog bezig</strong></span> -
             <?php endif; ?>
@@ -1314,7 +1385,7 @@ input[type="text"] {
     <div class="regel">
         <label for="inst-drempel">Een <strong>storing</strong> melden na</label>
         <select id="inst-drempel">
-            <?php foreach ([1 => '1 mislukte controle (na de herhaling binnen dezelfde controle)', 2 => '2 mislukte controles op rij (ongeveer 5 minuten later)', 3 => '3 mislukte controles op rij (ongeveer 10 minuten later)'] as $w => $label): ?>
+            <?php foreach ([1 => '1 mislukte controle (na de herhaling binnen dezelfde controle)', 2 => '2 mislukte controles op rij (standaard; ongeveer 5 minuten later)', 3 => '3 mislukte controles op rij (ongeveer 10 minuten later)'] as $w => $label): ?>
             <option value="<?php echo $w; ?>" <?php echo $inst['drempel'] === $w ? 'selected' : ''; ?>><?php echo h($label); ?></option>
             <?php endforeach; ?>
         </select>
@@ -1379,7 +1450,7 @@ input[type="text"] {
 <?php if (!$sites): ?>
 <div class="leeg">Er staan geen sites in deze categorie.</div>
 <?php else: ?>
-<table class="responsive-tabel" id="overzicht-tabel">
+<table class="responsive-tabel sorteer-tabel" id="overzicht-tabel" data-sorteer-sleutel="uptime_sortering">
 <tr>
     <th class="sorteerbaar" data-sorteer="tekst" data-kolom="0" title="Sorteren op naam">Website<span class="sorteer-pijl">⇅</span></th>
     <th>Nu<?php echo hulpIcoon('uptime-meten', 'Online, Traag, Storing of Geblokkeerd: de uitkomst van de laatste controle.'); ?></th>
@@ -1406,29 +1477,23 @@ input[type="text"] {
 
 <?php else: ?>
 
+<?php if ($sitesMetStoringen): ?>
+<div class="filter-regel">
+    <label for="site-filter">Website:</label>
+    <select id="site-filter" onchange="kiesSiteFilter(this.value)">
+        <option value="">Alle websites</option>
+        <?php foreach ($sitesMetStoringen as $sf): ?>
+        <option value="<?php echo (int) $sf['id']; ?>" <?php echo (int) $sf['id'] === $siteFilter ? 'selected' : ''; ?>><?php echo h($sf['domein']); ?> (<?php echo (int) $sf['aantal']; ?>)</option>
+        <?php endforeach; ?>
+    </select>
+    <span class="klein">Klik op een kolomkop om te sorteren.</span>
+</div>
+<?php endif; ?>
+
 <?php if (!$storingen): ?>
 <div class="leeg">Er zijn nog geen storingen geweest bij de sites in deze categorie.</div>
 <?php else: ?>
-<table class="responsive-tabel">
-<tr>
-    <th>Website</th>
-    <th>Begin</th>
-    <th>Einde</th>
-    <th>Duur</th>
-    <th>Oorzaak<?php echo hulpIcoon('uptime-oorzaken', 'Ga met de muis op een oorzaak staan voor uitleg: wat de foutcode betekent, wat er meestal achter zit, en waar je kunt kijken.'); ?></th>
-    <th>E-mail<?php echo hulpIcoon('uptime-mail-controle', 'Of er een e-mail is verstuurd bij het begin van de storing en bij het herstel. ✓ verstuurd, ✗ niet verstuurd, ⏳ nog niet gelukt (bij de volgende controle volgt een nieuwe poging).'); ?></th>
-</tr>
-<?php foreach ($storingen as $st): ?>
-<tr>
-    <td data-label="Website"><a href="<?php echo uptimePaginaUrl(['site_id' => (int) $st['site_id'], 'tab' => null]); ?>"><?php echo h($st['domein']); ?></a></td>
-    <td data-label="Begin"><?php echo h(datumTijd($st['begin'])); ?></td>
-    <td data-label="Einde"><?php echo $st['einde'] ? h(datumTijd($st['einde'])) : '<span class="rood"><strong>Nog bezig</strong></span>'; ?></td>
-    <td data-label="Duur"><?php echo h(uptimeDuurTekst(($st['einde'] ? strtotime($st['einde']) : time()) - strtotime($st['begin']))); ?></td>
-    <td data-label="Oorzaak"><?php echo oorzaakHtml($st['oorzaak'], (int) $st['fouttype'], (int) $st['http_code']); ?></td>
-    <td data-label="E-mail"><?php echo mailCel($st, (string) ($st['categorie'] ?? $detail['categorie'] ?? 'eigen'), $inst); ?></td>
-</tr>
-<?php endforeach; ?>
-</table>
+<?php echo storingenTabel($storingen, true, $inst, 'uptime_sortering_storingen'); ?>
 <?php endif; ?>
 
 <?php endif; ?>
@@ -1491,24 +1556,7 @@ $gem  = $totaal[$id]['gem_ms'] ?? null;
 <?php if (!$storingen): ?>
 <div class="leeg">Er zijn nog geen storingen geweest bij deze site.</div>
 <?php else: ?>
-<table class="responsive-tabel">
-<tr>
-    <th>Begin</th>
-    <th>Einde</th>
-    <th>Duur</th>
-    <th>Oorzaak<?php echo hulpIcoon('uptime-oorzaken', 'Ga met de muis op een oorzaak staan voor uitleg: wat de foutcode betekent, wat er meestal achter zit, en waar je kunt kijken.'); ?></th>
-    <th>E-mail<?php echo hulpIcoon('uptime-mail-controle', 'Of er een e-mail is verstuurd bij het begin van de storing en bij het herstel. ✓ verstuurd, ✗ niet verstuurd, ⏳ nog niet gelukt (bij de volgende controle volgt een nieuwe poging).'); ?></th>
-</tr>
-<?php foreach ($storingen as $st): ?>
-<tr>
-    <td data-label="Begin"><?php echo h(datumTijd($st['begin'])); ?></td>
-    <td data-label="Einde"><?php echo $st['einde'] ? h(datumTijd($st['einde'])) : '<span class="rood"><strong>Nog bezig</strong></span>'; ?></td>
-    <td data-label="Duur"><?php echo h(uptimeDuurTekst(($st['einde'] ? strtotime($st['einde']) : time()) - strtotime($st['begin']))); ?></td>
-    <td data-label="Oorzaak"><?php echo oorzaakHtml($st['oorzaak'], (int) $st['fouttype'], (int) $st['http_code']); ?></td>
-    <td data-label="E-mail"><?php echo mailCel($st, (string) ($st['categorie'] ?? $detail['categorie'] ?? 'eigen'), $inst); ?></td>
-</tr>
-<?php endforeach; ?>
-</table>
+<?php echo storingenTabel($storingen, false, $inst, 'uptime_sortering_site'); ?>
 <?php endif; ?>
 
 <?php endif; ?>
@@ -1664,18 +1712,15 @@ async function slaInstellingenOp() {
 }
 
 // ------------------------------------------------------------------
-// Sorteren van het overzicht (klik op Website, Status of Storingen)
+// Sorteren van tabellen (klik op een kolomkop met ⇅)
 // ------------------------------------------------------------------
-// Status: eerst de laagste (de verstoorde sites bovenaan); Storingen: eerst
-// de meeste. Nog een keer klikken draait de volgorde om. Sites zonder
-// status staan altijd onderaan. De keuze wordt in deze browser onthouden.
-var SORTEER_SLEUTEL = 'uptime_sortering';
-
-function sorteerOverzicht(kolom, richting, onthoud) {
-    var tabel = document.getElementById('overzicht-tabel');
-    if (!tabel) {
-        return;
-    }
+// Geldt voor elke tabel met class "sorteer-tabel": het overzicht (Website,
+// Status, Storingen) en de storingen (alle kolommen). De eerste klik
+// sorteert in de handigste richting (bijv. Status: laagste eerst; Begin:
+// nieuwste eerst); nog een keer klikken draait de volgorde om. Lege
+// waarden staan altijd onderaan. Elke tabel onthoudt zijn eigen keuze in
+// deze browser.
+function sorteerTabel(tabel, kolom, richting, onthoud) {
     var kop = tabel.querySelector('th[data-kolom="' + kolom + '"]');
     if (!kop) {
         return;
@@ -1692,8 +1737,7 @@ function sorteerOverzicht(kolom, richting, onthoud) {
         }
         var uitkomst = getal ? parseFloat(wa) - parseFloat(wb) : wa.localeCompare(wb, 'nl');
         if (uitkomst === 0) {
-            uitkomst = (a.children[0].dataset.waarde || '').localeCompare(b.children[0].dataset.waarde || '', 'nl');
-            return uitkomst;
+            return (a.children[0].dataset.waarde || '').localeCompare(b.children[0].dataset.waarde || '', 'nl');
         }
         return richting === 'af' ? -uitkomst : uitkomst;
     });
@@ -1702,33 +1746,43 @@ function sorteerOverzicht(kolom, richting, onthoud) {
         th.querySelector('.sorteer-pijl').textContent = th === kop ? (richting === 'af' ? '▼' : '▲') : '⇅';
         th.dataset.richting = th === kop ? richting : '';
     });
-    if (onthoud) {
+    if (onthoud && tabel.dataset.sorteerSleutel) {
         try {
-            localStorage.setItem(SORTEER_SLEUTEL, JSON.stringify({ kolom: kolom, richting: richting }));
+            localStorage.setItem(tabel.dataset.sorteerSleutel, JSON.stringify({ kolom: kolom, richting: richting }));
         } catch (e) {}
     }
 }
 
-document.querySelectorAll('#overzicht-tabel th.sorteerbaar').forEach(function (th) {
-    th.addEventListener('click', function (e) {
-        if (e.target.closest('a, .hulp-icoon')) {
-            return; // het vraagteken opent de help, niet het sorteren
-        }
-        var richting = th.dataset.richting
-            ? (th.dataset.richting === 'op' ? 'af' : 'op')
-            : (th.dataset.eerst || 'op');
-        sorteerOverzicht(parseInt(th.dataset.kolom, 10), richting, true);
+document.querySelectorAll('table.sorteer-tabel').forEach(function (tabel) {
+    tabel.querySelectorAll('th.sorteerbaar').forEach(function (th) {
+        th.addEventListener('click', function (e) {
+            if (e.target.closest('a, .hulp-icoon')) {
+                return; // het vraagteken opent de help, niet het sorteren
+            }
+            var richting = th.dataset.richting
+                ? (th.dataset.richting === 'op' ? 'af' : 'op')
+                : (th.dataset.eerst || 'op');
+            sorteerTabel(tabel, parseInt(th.dataset.kolom, 10), richting, true);
+        });
     });
-});
-
-(function () {
     try {
-        var keuze = JSON.parse(localStorage.getItem(SORTEER_SLEUTEL) || 'null');
+        var keuze = JSON.parse(localStorage.getItem(tabel.dataset.sorteerSleutel) || 'null');
         if (keuze && typeof keuze.kolom === 'number') {
-            sorteerOverzicht(keuze.kolom, keuze.richting === 'af' ? 'af' : 'op', false);
+            sorteerTabel(tabel, keuze.kolom, keuze.richting === 'af' ? 'af' : 'op', false);
         }
     } catch (e) {}
-})();
+});
+
+// Keuzelijst "Website" op het tabblad Storingen.
+function kiesSiteFilter(siteId) {
+    var url = new URL(location.href);
+    if (siteId) {
+        url.searchParams.set('site_filter', siteId);
+    } else {
+        url.searchParams.delete('site_filter');
+    }
+    location.href = url.toString();
+}
 
 // Keuze van de periode van de grafiek op de pagina van een site.
 function kiesGrafiek(periode) {

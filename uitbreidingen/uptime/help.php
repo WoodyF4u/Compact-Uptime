@@ -301,6 +301,10 @@ th {
     voor de sites met de meeste storingen bovenaan. Nog een keer klikken draait de volgorde om; een pijltje in de kop laat zien waarop
     gesorteerd is (⇅ betekent: hierop kun je sorteren). Met <strong>Website</strong> sorteer je weer op naam. Sites die nog niet gemeten zijn, staan altijd onderaan. De
     monitor onthoudt je keuze in deze browser.</p>
+    <h3>Het tabblad Storingen</h3>
+    <p>Ook in de lijst met storingen (op het tabblad <em>Storingen</em> en op de pagina van een site) kun je op <strong>elke
+    kolom</strong> sorteren door op de kop te klikken. Met de keuzelijst <strong>Website</strong> boven de lijst zet je alle
+    storingen van één website bij elkaar; het getal achter de naam is het aantal storingen.</p>
     <h3>De grafiek op de pagina van een site</h3>
     <p>Boven de grafiek van de responstijd kies je de periode: <strong>laatste 24 uur</strong> (elke meting apart),
     <strong>laatste week</strong> (gemiddelde per uur), <strong>laatste maand</strong> (gemiddelde per 3 uur) of
@@ -314,14 +318,27 @@ th {
     <div class="hoofdstuk-inhoud">
     <p>Een enkele mislukte meting kan toeval zijn: een seconde haperen van de server of het netwerk. Daarom:</p>
     <ul>
-        <li>wordt een mislukte meting <strong>binnen dezelfde controle na 20 seconden herhaald</strong>. Pas als die herhaling ook
-        mislukt, telt de meting als storing;</li>
-        <li>kun je bij <a href="#uptime-instellingen">Instellingen</a> kiezen of een storing al na 1 mislukte controle wordt
-        gemeld (standaard), of pas na 2 of 3 controles op rij. Dat laatste geeft minder meldingen bij korte haperingen, maar
-        je hoort het ook 5 of 10 minuten later.</li>
+        <li>doet de monitor bij elke controle <strong>twee pogingen, met 20 seconden ertussen</strong>. Pas als ze allebei
+        mislukken, telt de controle als mislukt;</li>
+        <li>wordt bij <strong>"domeinnaam niet gevonden"</strong> eerst nagegaan of twee openbare DNS-diensten de naam wel kunnen
+        vinden. De server van de monitor kan een naam soms even niet opzoeken (bijvoorbeeld door een trage naamserver), terwijl
+        bezoekers de site gewoon bereiken. Vinden de openbare diensten het adres wel, dan vraagt de monitor de site rechtstreeks
+        op dat adres op, en telt die uitkomst. Vinden ook zij de naam niet, dan is het een echte storing;</li>
+        <li>wordt een storing standaard pas gemeld na <strong>2 mislukte controles op rij</strong>. Bij
+        <a href="#uptime-instellingen">Instellingen</a> kun je dat op 1 zetten (sneller, maar ook bij een eenmalige hapering) of
+        op 3 (minder meldingen, maar ongeveer 10 minuten later).</li>
     </ul>
     <p>Het begin van een storing is het moment van de eerste mislukte meting. De storing is voorbij bij de eerste meting
     waarbij de site weer bereikbaar is.</p>
+    <h3 id="uptime-duur">De duur van een storing</h3>
+    <p>De monitor meet elke 5 minuten, dus de echte duur van een storing is niet precies bekend. Daarom staat er:</p>
+    <ul>
+        <li><strong>kort (1 meting)</strong> - bij één controle antwoordde de site niet, bij de controle ervoor en erna wel. De
+        storing duurde tussen enkele tientallen seconden en hooguit 10 minuten;</li>
+        <li><strong>ca. 34 min (7 metingen)</strong> - de tijd van de eerste mislukte tot de eerste geslaagde meting, tot ongeveer
+        5 minuten nauwkeurig, met het aantal mislukte metingen;</li>
+        <li><strong>nog bezig</strong> - de storing loopt nog.</li>
+    </ul>
     <h3>E-mails</h3>
     <p>Bij een nieuwe storing stuurt de monitor een e-mail naar het adres bij <em>Configuratie &gt; E-mail</em>, en (als dat aan
     staat) nog een als de site weer online is, met hoe lang de storing duurde. Gaan er bij één controle meer sites tegelijk mis,
@@ -340,7 +357,11 @@ th {
     <div class="hoofdstuk-inhoud">
     <p>Bij elke storing staat de oorzaak: de foutcode die de site gaf, of wat er misging bij het opvragen. Ga in het tabblad
     <em>Storingen</em>, op de pagina van een site of in de kolom <em>Nu</em> met de muis op de oorzaak staan voor een pop-up met
-    uitleg. Dezelfde uitleg staat hieronder bij elkaar.</p>
+    uitleg, en hoe vaak het geprobeerd is. Dezelfde uitleg staat hieronder bij elkaar.</p>
+    <p><strong>Hoe vaak is het geprobeerd?</strong> Bij elke controle (elke 5 minuten) doet de monitor twee pogingen, met
+    20 seconden ertussen; bij "geen antwoord" wacht hij elke keer 20 seconden op antwoord. Pas als beide pogingen mislukken, telt
+    de controle als mislukt. Een storing wordt gemeld na het aantal mislukte controles op rij dat bij Instellingen staat
+    (standaard 2).</p>
     <table>
         <tr><th style="width: 190px;">Oorzaak</th><th>Wat het betekent</th></tr>
         <?php
@@ -352,7 +373,7 @@ th {
         ];
         foreach ($oorzaken as [$soort, $code]):
             $naam = $soort === UPTIME_FOUT_HTTP ? ($code === 520 ? 'HTTP 520 tot 530' : 'HTTP ' . $code) : uptimeFoutTekst($soort, 0);
-            $uitleg = preg_replace('/^HTTP \d+: /', '', uptimeFoutUitleg($soort, $code));
+            $uitleg = preg_replace('/^HTTP \d+: /', '', uptimeFoutUitlegOorzaak($soort, $code));
         ?>
         <tr><td><strong><?php echo htmlspecialchars($naam, ENT_QUOTES, 'UTF-8'); ?></strong></td><td><?php echo htmlspecialchars($uitleg, ENT_QUOTES, 'UTF-8'); ?></td></tr>
         <?php endforeach; ?>

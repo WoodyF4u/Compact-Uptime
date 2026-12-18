@@ -10,6 +10,7 @@ Met deze uitbreiding houdt de monitor bij of je sites bereikbaar zijn. Elke 5 mi
 |---|---|
 | `uitbreidingen/uptime/` | De uitbreiding voor de monitor. Een zelfstandig PHP-programma, net als de monitor zelf; geen Joomla-extensie. Er hoeft niets op de sites te worden geïnstalleerd. |
 | `uitbreiding.json` | De nieuwste versie van de uitbreiding, waarmee de monitor ziet of hij zichzelf kan bijwerken. |
+| `.github/` | Een GitHub Action die bij elke nieuwe release vanzelf het pakket maakt en `uitbreiding.json` bijwerkt. |
 
 ## Wat het kan
 
