@@ -1,10 +1,9 @@
 {
-    "versie": "1.0.7",
-    "datum": "2026-12-15",
-    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.7/uitbreiding-uptime.zip",
-    "sha256": "f0da4fa193ba6cfa3bb212d824e8108fd4d215678b9121e04a992140b99cee4f",
+    "versie": "1.0.8",
+    "datum": "2026-12-18",
+    "download": "https://github.com/WoodyF4u/Compact-Uptime/releases/download/uptime-v1.0.8/uitbreiding-uptime.zip",
+    "sha256": "c108c7bc65bf4e0a52153d0e3135e56bbde5e44727b24f15e1dfced59f356c6b",
     "wijzigingen": [
-        "E-mails bij storing en herstel gaan via de website, net als de testmail",
-        "Meest recente storing onder Laatste controle"
+        "Versie 1.0.8"
     ]
 }
